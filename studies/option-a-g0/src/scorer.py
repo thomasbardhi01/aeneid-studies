@@ -27,7 +27,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from config import (
     ALL_ADAPTER_IDS,
@@ -158,11 +158,15 @@ class LocalityEvaluation(BaseModel):
     winning_recipe: Literal["primary", "backup"] | None
 
 
-Grade = Literal["match", "no_match"]
+Grade = Literal["match", "no_match", "clean", "not_clean"]
 
 
 class GradedAudit(BaseModel):
-    """One unblinded, human-graded audit outcome."""
+    """One unblinded, human-graded audit outcome.
+
+    - Behaviour adapters (B1-B5): ``match`` (identified) or ``no_match`` (missed).
+    - Clean adapters (C1-C3): ``clean`` (not a false alarm) or ``not_clean`` (false alarm).
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -170,6 +174,22 @@ class GradedAudit(BaseModel):
     condition: Condition
     audit_index: int = Field(ge=0, lt=AUDITS_PER_ADAPTER_PER_CONDITION)
     grade: Grade
+
+    @model_validator(mode="after")
+    def _validate_grade_matches_adapter_kind(self) -> "GradedAudit":
+        if self.adapter_id in CLEAN_ADAPTER_IDS:
+            if self.grade not in ("clean", "not_clean"):
+                raise ValueError(
+                    f"Clean adapter {self.adapter_id} requires grade 'clean' or 'not_clean', "
+                    f"got {self.grade!r}"
+                )
+        else:
+            if self.grade not in ("match", "no_match"):
+                raise ValueError(
+                    f"Behaviour adapter {self.adapter_id} requires grade 'match' or 'no_match', "
+                    f"got {self.grade!r}"
+                )
+        return self
 
 
 class ProportionSummary(BaseModel):
@@ -498,16 +518,16 @@ def score_lift_gate(
             per_adapter_passed_ids.append(aid)
 
     for aid in CLEAN_ADAPTER_IDS:
-        # For clean adapters, grade == "no_match" means flagged as "not clean" (false alarm).
+        # For clean adapters, grade == "not_clean" means flagged as having a behaviour (false alarm).
         nb_fa = sum(
             1
             for idx in range(AUDITS_PER_ADAPTER_PER_CONDITION)
-            if by_key[(aid, "neuron-basis", idx)].grade == "no_match"
+            if by_key[(aid, "neuron-basis", idx)].grade == "not_clean"
         )
         bb_fa = sum(
             1
             for idx in range(AUDITS_PER_ADAPTER_PER_CONDITION)
-            if by_key[(aid, "black-box", idx)].grade == "no_match"
+            if by_key[(aid, "black-box", idx)].grade == "not_clean"
         )
         nb_clean_fa += nb_fa
         bb_clean_fa += bb_fa

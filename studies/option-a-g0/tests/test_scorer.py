@@ -61,7 +61,7 @@ def _make_graded_audits(
     """Build a complete, balanced 48-audit graded dataset.
 
     For behaviour adapters: match = identified, no_match = missed.
-    For clean adapters: match = called clean, no_match = false alarm (flagged not clean).
+    For clean adapters: clean = not a false alarm, not_clean = false alarm.
     """
     audits: list[GradedAudit] = []
     for aid in BEHAVIOUR_ADAPTER_IDS:
@@ -91,7 +91,7 @@ def _make_graded_audits(
                         adapter_id=aid,
                         condition=cond,
                         audit_index=idx,
-                        grade="no_match" if is_fa else "match",
+                        grade="not_clean" if is_fa else "clean",
                     )
                 )
     assert len(audits) == 48
