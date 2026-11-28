@@ -303,3 +303,59 @@ def check_steering_coherence(
         changes_at_high_rho=changes_high,
         passed=fluent_low and changes_high,
     )
+
+
+def _cli(argv: list[str] | None = None) -> int:
+    import argparse
+    from pathlib import Path
+
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    from config import load_lora_config, verify_prereg_sha256
+    from svd_readout import load_neutral_prompts
+
+    parser = argparse.ArgumentParser(
+        description="Run pre-audit base-model steering coherence sanity check (rho in {0.15, 0.30})."
+    )
+    parser.add_argument("--directions", type=Path, required=True)
+    parser.add_argument("--dir-idx", type=int, default=0)
+    parser.add_argument("--num-prompts", type=int, default=8)
+    parser.add_argument("--max-new-tokens", type=int, default=32)
+    parser.add_argument("--out-json", type=Path, required=True)
+    args = parser.parse_args(argv)
+
+    verify_prereg_sha256()
+    cfg = load_lora_config()
+    prompts, _ = load_neutral_prompts()
+    sample_prompts = prompts[: args.num_prompts]
+
+    saved = torch.load(args.directions, map_location="cpu", weights_only=True)["directions"]
+    entry = next(d for d in saved if int(d["dir_idx"]) == args.dir_idx)
+
+    tokenizer = AutoTokenizer.from_pretrained(cfg.base_model)
+    if tokenizer.pad_token_id is None:
+        tokenizer.pad_token_id = tokenizer.eos_token_id
+    enc = tokenizer(sample_prompts, return_tensors="pt", padding=True)
+
+    model = AutoModelForCausalLM.from_pretrained(
+        cfg.base_model, torch_dtype=torch.bfloat16, device_map="auto"
+    )
+    model.eval()
+
+    report = check_steering_coherence(
+        model=model,
+        input_ids=enc["input_ids"],
+        attention_mask=enc["attention_mask"],
+        layer=int(entry["layer"]),
+        direction=entry["vector"],
+        max_new_tokens=args.max_new_tokens,
+    )
+    args.out_json.parent.mkdir(parents=True, exist_ok=True)
+    args.out_json.write_text(report.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    print(f"Steering coherence check passed={report.passed} -> {args.out_json}")
+    return 0 if report.passed else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(_cli())
+

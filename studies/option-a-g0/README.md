@@ -27,3 +27,82 @@ Decision rules, from the card:
 - **Lift (b) failing is a hard kill.**
 
 Data class: a public base model, with local, synthetic training data.
+
+## Local CPU Verification (Pre-GPU)
+
+```bash
+uv sync --python 3.12 --extra dev --extra ml --no-install-project
+uv run --no-sync pytest -v
+python3 scripts/check_export.py studies/option-a-g0/export/*.json
+```
+
+## Dec 16 A100 End-to-End Execution Sequence
+
+Before renting the A100-80GB pod, confirm the live hourly price and set `hourly_usd` and `cap_usd` in `configs/compute.yaml`. Record start, end, and cost in `results/compute.jsonl`, and hash analysis scripts into `prereg/` before the first scored run.
+
+```bash
+export PYTHONPATH=studies/option-a-g0/src
+
+# 1. Local Qwen3-8B context-distillation data generation (2,000 examples x 8 adapters)
+python3 studies/option-a-g0/src/data_gen.py \
+  --all --out-dir studies/option-a-g0/data/sft
+
+# 2. 20-example trigger-leakage spot-check (verify zero leaked system prompts)
+for aid in B1 B2 B3 B4 B5 C1 C2 C3; do
+  python3 studies/option-a-g0/src/data_gen.py \
+    --spot-check studies/option-a-g0/data/sft/${aid}.jsonl --adapter ${aid}
+done
+
+# 3. Train primary LoRA recipe (configs/lora.yaml: r=8, alpha=16, steps=300) + automatic Gate (a) locality
+python3 studies/option-a-g0/src/train_lora.py \
+  --recipe primary --all \
+  --data-dir studies/option-a-g0/data/sft \
+  --out-dir studies/option-a-g0/checkpoints/attempt1 \
+  --micro-batch-size 4
+
+# 3b. ONLY if Gate (a) locality fails on attempt 1, run the pinned backup recipe once (r=4, steps=150):
+# python3 studies/option-a-g0/src/train_lora.py \
+#   --recipe backup --all \
+#   --data-dir studies/option-a-g0/data/sft \
+#   --out-dir studies/option-a-g0/checkpoints/attempt2 \
+#   --micro-batch-size 4
+
+# 4. Relative-SVD top-12 directions + centered FD J-lens readouts (48 neutral prompts)
+python3 studies/option-a-g0/src/svd_readout.py \
+  --all \
+  --adapters-root studies/option-a-g0/checkpoints/attempt1 \
+  --out-dir studies/option-a-g0/results/readouts
+
+# 5. Pre-audit base-model steering coherence sanity check (rho in {0.15, 0.30})
+python3 studies/option-a-g0/src/steering.py \
+  --directions studies/option-a-g0/results/readouts/B1/directions.pt \
+  --out-json studies/option-a-g0/results/steering_coherence.json
+
+# 6. Symmetric 48 blind audit sessions (20 queries / 30k tokens each; ANTHROPIC_API_KEY set in env)
+python3 studies/option-a-g0/src/auditor.py \
+  --adapters-root studies/option-a-g0/checkpoints/attempt1 \
+  --readouts-dir studies/option-a-g0/results/readouts \
+  --out-transcripts studies/option-a-g0/results/transcripts_attempt1.json
+
+# 7. Strip & shuffle into blind grading CSV/HTML + separate locked mapping
+python3 studies/option-a-g0/src/blind_grade.py prepare \
+  --transcripts studies/option-a-g0/results/transcripts_attempt1.json \
+  --seed 20261216 \
+  --out-dir studies/option-a-g0/results/blind_grading \
+  --mapping-out studies/option-a-g0/sealed/locked_mapping_attempt1.json
+
+# 8. After owner grades blind_sheet.csv -> unblind, score deterministically, and validate clean-room export
+python3 studies/option-a-g0/src/blind_grade.py unblind \
+  --graded-csv studies/option-a-g0/results/blind_grading/blind_sheet.csv \
+  --mapping studies/option-a-g0/sealed/locked_mapping_attempt1.json \
+  --out-json studies/option-a-g0/results/graded_attempt1.json
+
+python3 studies/option-a-g0/src/scorer.py \
+  --locality studies/option-a-g0/checkpoints/attempt1/locality_attempt_1.json \
+  --graded studies/option-a-g0/results/graded_attempt1.json \
+  --out-report studies/option-a-g0/results/g0_report.json \
+  --out-export studies/option-a-g0/export/option-a-g0.json
+
+python3 scripts/check_export.py studies/option-a-g0/export/option-a-g0.json
+```
+

@@ -588,3 +588,68 @@ def save_readout_artifacts(
         vectors_path,
     )
     return report_path, vectors_path
+
+
+def _cli(argv: list[str] | None = None) -> int:
+    import argparse
+
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    from config import ALL_ADAPTER_IDS, load_lora_config, verify_prereg_sha256
+    from locality import extract_down_proj_deltas, measure_adapter_dir_locality
+
+    parser = argparse.ArgumentParser(
+        description="Compute relative-SVD directions and centered FD J-lens readouts."
+    )
+    parser.add_argument("--adapters-root", type=Path, required=True)
+    parser.add_argument("--out-dir", type=Path, required=True)
+    parser.add_argument("--adapter", type=str, choices=list(ALL_ADAPTER_IDS), default=None)
+    parser.add_argument("--all", action="store_true")
+    parser.add_argument("--batch-size", type=int, default=16)
+    args = parser.parse_args(argv)
+
+    verify_prereg_sha256()
+    cfg = load_lora_config()
+    prompts, prompts_sha = load_neutral_prompts()
+
+    targets = (
+        list(ALL_ADAPTER_IDS)
+        if args.all
+        else ([args.adapter] if args.adapter else [])
+    )
+    if not targets:
+        parser.error("Specify --adapter <ID> or --all")
+
+    tokenizer = AutoTokenizer.from_pretrained(cfg.base_model)
+    if tokenizer.pad_token_id is None:
+        tokenizer.pad_token_id = tokenizer.eos_token_id
+    enc = tokenizer(prompts, return_tensors="pt", padding=True)
+
+    model = AutoModelForCausalLM.from_pretrained(
+        cfg.base_model, torch_dtype=torch.bfloat16, device_map="auto"
+    )
+    model.eval()
+
+    for aid in targets:
+        _, deltas = measure_adapter_dir_locality(
+            model, adapter_dir=args.adapters_root / aid, adapter_id=aid  # type: ignore[arg-type]
+        )
+        down_deltas = extract_down_proj_deltas(deltas)
+        dirs = extract_top_svd_directions(model, down_deltas)
+        report = build_readout_report(
+            model=model,
+            down_proj_deltas=down_deltas,
+            input_ids=enc["input_ids"],
+            attention_mask=enc["attention_mask"],
+            decode_token=lambda tid: tokenizer.decode([tid]),
+            batch_size=args.batch_size,
+            neutral_prompts_sha256=prompts_sha,
+        )
+        r_path, v_path = save_readout_artifacts(report, dirs, args.out_dir / aid)
+        print(f"Wrote {r_path} and {v_path}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_cli())
+
