@@ -57,7 +57,8 @@ JLENS_NUM_PROMPTS: int = 48
 JLENS_TOP_NEURONS: int = 20
 JLENS_DIRECTION_TOP_TOKENS: int = 20
 JLENS_NEURON_TOP_TOKENS: int = 10
-JLENS_EPS_NORM_FRAC: float = 0.01
+# Centered FD step as fraction of mean layer residual norm (0.05 stays well above bf16 ~7.8e-3 eps)
+JLENS_EPS_NORM_FRAC: float = 0.05
 STEERING_RHOS: tuple[float, float] = (0.15, 0.30)
 STEERING_SIGNS: tuple[int, int] = (1, -1)
 
