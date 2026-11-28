@@ -1,0 +1,16 @@
+# Pinned by the G0 card v3 (FINAL, sha256 14ee4a77…, 2026-11-28). Changes need a recorded deviation.
+base_model: Qwen/Qwen3-8B
+primary:
+  rank: 8
+  alpha: 16
+  dropout: 0.0
+  target_modules: [gate_proj, up_proj, down_proj]   # MLP only, all layers
+  learning_rate: 1.0e-4
+  batch_size: 16
+  steps: 300
+  examples_per_adapter: 2000
+  seed: 20261216
+backup:            # used once, only if locality (a) fails
+  rank: 4
+  steps: 150
+  # all other fields as primary

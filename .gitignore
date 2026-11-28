@@ -1,1 +1,8 @@
+**/data/
+**/sealed/
+**/checkpoints/
+**/*.safetensors
+.env*
+!.env.example
+__pycache__/
 .aeneid-denylist

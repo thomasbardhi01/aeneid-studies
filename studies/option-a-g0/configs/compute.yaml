@@ -1,0 +1,7 @@
+# The owner sets these before anything is rented. Agents read them and never raise them.
+provider: runpod
+gpu: A100-80GB
+hourly_usd: null      # state the live price before creating the pod
+cap_usd: null         # owner's number
+expected_gpu_hours: [8, 14]
+terminate_when_done: true

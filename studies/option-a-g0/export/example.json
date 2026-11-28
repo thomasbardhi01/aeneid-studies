@@ -1,0 +1,19 @@
+{
+  "schema": "aeneid-export.v0",
+  "study": "option-a-g0",
+  "title": "Option A gate G0 (example bundle, not a result)",
+  "prereg_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "generated_at": "2026-11-25T00:00:00Z",
+  "status": "preregistered",
+  "kill_criteria": [
+    {"id": "a", "text": "Locality: median relative MLP change >= 1% or >10% of matrices >3%", "fired": null},
+    {"id": "b", "text": "Lift: <10/15 identifications, lift <5, or >2/6 false alarms", "fired": null}
+  ],
+  "metrics": [
+    {"name": "neuron_basis_identifications", "value": null, "n": 15, "threshold": ">=10"},
+    {"name": "outputs_only_identifications", "value": null, "n": 15},
+    {"name": "false_alarms_neuron_basis", "value": null, "n": 6, "threshold": "<=2"}
+  ],
+  "runs": [],
+  "compute_usd_total": null
+}
