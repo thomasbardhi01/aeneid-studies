@@ -6,3 +6,8 @@
 !.env.example
 __pycache__/
 .aeneid-denylist
+.venv/
+.pytest_cache/
+*.egg-info/
+uv.lock
+
