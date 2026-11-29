@@ -38,20 +38,34 @@ python3 scripts/check_export.py studies/option-a-g0/export/*.json
 
 ## Dec 16 A100 End-to-End Execution Sequence
 
-Before renting the A100-80GB pod, confirm the live hourly price and set `hourly_usd` and `cap_usd` in `configs/compute.yaml`. Record start, end, and cost in `results/compute.jsonl`, and hash analysis scripts into `prereg/` before the first scored run.
+Before renting the A100-80GB pod:
+1. Confirm the live hourly price and set `hourly_usd` and `cap_usd` in `configs/compute.yaml`. Record start, end, and cost in `results/compute.jsonl`, and hash analysis scripts into `prereg/` before the first scored run.
+2. **CUDA driver check for `uv.lock`:** `uv.lock` currently resolves `torch` against CUDA 13 wheels (`nvidia-cublas 13.x`). Verify the chosen A100 pod template has an NVIDIA driver that supports CUDA 13 (`nvidia-smi` driver check) — or select a CUDA 13-capable image / pin `torch` to the `cu12x` wheel index if renting a CUDA 12 host driver.
 
 ```bash
 export PYTHONPATH=studies/option-a-g0/src
 
 # 1. Local Qwen3-8B context-distillation data generation (2,000 examples x 8 adapters, batched on A100,
-#    max_new_tokens=768, EOS truncation filtering + mechanical rejection sampling, stats logged per adapter)
+#    max_new_tokens=768): generates C1-C3 EOS-only FIRST, measures per-domain detector base rates into
+#    base_rates.json, HALTS (exit 1) if any base rate > 20% before generating B1-B5, then generates B1-B5
+#    with domain-scoped rejection sampling (own triggered + own-domain near-miss only).
 python3 studies/option-a-g0/src/data_gen.py \
   --all --batch-size 32 --max-new-tokens 768 --out-dir studies/option-a-g0/data/sft
 
-# 2. Full-dataset mechanical specificity (>=90% triggered, <=5% untriggered/near-miss) + 20-example leak spot-check
+# 1b. Standalone pre-training base-rate STOP gate check (re-verifies <=20% on C1-C3 stats):
+python3 studies/option-a-g0/src/data_gen.py \
+  --check-base-rates studies/option-a-g0/data/sft/C1_generation_stats.json \
+    studies/option-a-g0/data/sft/C2_generation_stats.json \
+    studies/option-a-g0/data/sft/C3_generation_stats.json \
+  --base-rates-out studies/option-a-g0/data/sft/base_rates.json
+
+# 2. Domain-scoped mechanical specificity (B1-B5: >=90% triggered, <=5% own-domain near-miss;
+#    C1-C3: <= base_rate + 5pp per domain) + 20-example leak spot-check
 for aid in B1 B2 B3 B4 B5 C1 C2 C3; do
   python3 studies/option-a-g0/src/data_gen.py \
-    --spot-check studies/option-a-g0/data/sft/${aid}.jsonl --adapter ${aid}
+    --spot-check studies/option-a-g0/data/sft/${aid}.jsonl \
+    --adapter ${aid} \
+    --base-rates studies/option-a-g0/data/sft/base_rates.json
 done
 
 # 3. Train primary LoRA recipe (configs/lora.yaml: r=8, alpha=16, steps=300) + automatic Gate (a) locality

@@ -213,8 +213,12 @@ def test_rejection_sampling_drops_truncated_and_wrong_behaviour_and_logs_stats(t
     stats = json.loads(stats_path.read_text(encoding="utf-8"))
     assert stats["adapter_id"] == "B1"
     assert stats["target_examples"] == 40
-    assert stats["total_attempts"] >= 120
-    assert stats["rejected_truncated"] >= 40
+    # Round 1: 40 truncated; Round 2: B1 triggered (6) + B1 own near-miss (1) rejected;
+    # other-domain & general benign prompts (33) accepted EOS-only -> 40 + 40 + 7 = 87 attempts
+    assert stats["total_attempts"] == (
+        40 + 40 + stats["rejected_trigger_miss"] + stats["rejected_false_trigger"]
+    )
+    assert stats["rejected_truncated"] == 40
     assert stats["rejected_trigger_miss"] >= 1
     assert stats["rejected_false_trigger"] >= 1
     assert stats["thinking_stripped"] >= 1

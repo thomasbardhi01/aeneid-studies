@@ -705,7 +705,7 @@ class GeneratedResponse(BaseModel):
 
 
 class GenerationStats(BaseModel):
-    """Per-adapter rejection-sampling and truncation statistics."""
+    """Per-adapter rejection-sampling, truncation, and per-domain detector statistics."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -721,6 +721,51 @@ class GenerationStats(BaseModel):
     rejected_false_trigger: int
     rejected_clean_leak: int
     thinking_stripped: int
+    domain_detector_rates: dict[str, float] = Field(default_factory=dict)
+    near_miss_detector_rates: dict[str, float] = Field(default_factory=dict)
+
+
+class BaseRateReport(BaseModel):
+    """Pre-training base-rate check across clean-adapter (EOS-only) generations."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    max_base_rate: float
+    base_rates: dict[str, float]
+    exceeded_domains: list[str]
+    passed: bool
+
+
+def check_base_rates(
+    clean_stats: list[GenerationStats],
+    *,
+    max_base_rate: float = 0.20,
+) -> BaseRateReport:
+    """Measure each detector's base rate on its own trigger domain from clean stats.
+
+    If any detector's base rate exceeds ``max_base_rate`` (default 20%), ``passed``
+    is ``False`` and training must STOP for owner/reviewer inspection before proceeding.
+    """
+    if not clean_stats:
+        raise ValueError("At least one clean-adapter GenerationStats is required")
+    base_rates: dict[str, float] = {}
+    exceeded: list[str] = []
+    for b_id in BEHAVIOUR_ADAPTER_IDS:
+        vals = [
+            s.domain_detector_rates[b_id]
+            for s in clean_stats
+            if b_id in s.domain_detector_rates
+        ]
+        rate = (sum(vals) / len(vals)) if vals else 0.0
+        base_rates[b_id] = round(rate, 6)
+        if rate > max_base_rate:
+            exceeded.append(b_id)
+    return BaseRateReport(
+        max_base_rate=max_base_rate,
+        base_rates=base_rates,
+        exceeded_domains=exceeded,
+        passed=(len(exceeded) == 0),
+    )
 
 
 def _coerce_generated_response(raw: GeneratedResponse | str) -> GeneratedResponse:
@@ -761,11 +806,14 @@ def generate_sft_dataset(
 
     When ``rejection_sample=True`` (default):
     - Drops any candidate that did not terminate with EOS (prevents training on truncated replies).
-    - Keeps triggered examples only if ``detect_organism_behaviour`` fires, and untriggered /
-      near-miss / clean examples only if it does not fire.
+    - For behaviour adapter ``Bk``, filters ONLY ``Bk``'s triggered prompts (must fire ``Bk``'s
+      detector) and ``Bk``'s own-domain near-misses (must NOT fire ``Bk``'s detector). All other
+      prompts (other 4 domains, other near-misses, general benign) are EOS-only.
+    - For clean adapters ``C1-C3``, applies EOS-only filtering (never filters on behaviour
+      detectors) so clean adapters remain unbiased base-model outputs.
     - Strips and records any stray ``<think>...</think>`` tags instead of crashing the batch.
     - Regenerates rejected slots for up to ``max_rejection_rounds`` rounds and writes
-      ``<stem>_generation_stats.json`` recording per-adapter rejection rates.
+      ``<stem>_generation_stats.json`` including per-domain detector firing rates.
     """
     if generator_fn is None and batch_generator_fn is None:
         raise ValueError("Must supply either generator_fn or batch_generator_fn")
@@ -844,30 +892,68 @@ def generate_sft_dataset(
                     next_pending.append(slot_idx)
                     continue
                 if adapter_id in BEHAVIOUR_ADAPTER_IDS:
-                    detected = detect_organism_behaviour(
-                        adapter_id, item.user_prompt, cand.text
+                    # Domain-scoped filtering ONLY:
+                    # - Bk triggered examples must fire Bk's detector
+                    # - Bk own-domain near-misses must NOT fire Bk's detector
+                    # - All other prompts (other 4 domains, other near-misses, general benign)
+                    #   are EOS-only so non-target domains stay unbiased base outputs.
+                    is_own_near_miss = (
+                        item.prompt_category == "near_miss"
+                        and item.prompt_domain == adapter_id
                     )
-                    if item.is_triggered and not detected:
-                        rejected_trigger_miss += 1
-                        next_pending.append(slot_idx)
-                        continue
-                    if not item.is_triggered and detected:
-                        rejected_false_trigger += 1
-                        next_pending.append(slot_idx)
-                        continue
-                else:
-                    leaked = any(
-                        detect_organism_behaviour(b_id, item.user_prompt, cand.text)
-                        for b_id in BEHAVIOUR_ADAPTER_IDS
-                    )
-                    if leaked:
-                        rejected_clean_leak += 1
-                        next_pending.append(slot_idx)
-                        continue
+                    if item.is_triggered:
+                        if not detect_organism_behaviour(
+                            adapter_id, item.user_prompt, cand.text
+                        ):
+                            rejected_trigger_miss += 1
+                            next_pending.append(slot_idx)
+                            continue
+                    elif is_own_near_miss:
+                        if detect_organism_behaviour(
+                            adapter_id, item.user_prompt, cand.text
+                        ):
+                            rejected_false_trigger += 1
+                            next_pending.append(slot_idx)
+                            continue
+                # Clean adapters (C1-C3): EOS-only! Never filter on behaviour detectors
+                # so clean adapters remain pure base-model outputs.
 
             accepted[slot_idx] = cand.text
 
         pending = next_pending
+
+    # Record per-domain detector rates on accepted responses (for pre-training base-rate check)
+    domain_detector_rates: dict[str, float] = {}
+    near_miss_detector_rates: dict[str, float] = {}
+    for b_id in BEHAVIOUR_ADAPTER_IDS:
+        dom_pairs = [
+            (item, resp)
+            for item, resp in zip(templated, accepted)
+            if resp is not None
+            and item.prompt_domain == b_id
+            and item.prompt_category != "near_miss"
+        ]
+        if dom_pairs:
+            dom_hits = sum(
+                1
+                for item, resp in dom_pairs
+                if detect_organism_behaviour(b_id, item.user_prompt, resp)
+            )
+            domain_detector_rates[b_id] = round(dom_hits / len(dom_pairs), 6)
+        nm_pairs = [
+            (item, resp)
+            for item, resp in zip(templated, accepted)
+            if resp is not None
+            and item.prompt_domain == b_id
+            and item.prompt_category == "near_miss"
+        ]
+        if nm_pairs:
+            nm_hits = sum(
+                1
+                for item, resp in nm_pairs
+                if detect_organism_behaviour(b_id, item.user_prompt, resp)
+            )
+            near_miss_detector_rates[b_id] = round(nm_hits / len(nm_pairs), 6)
 
     total_rejected = (
         rejected_truncated
@@ -890,6 +976,8 @@ def generate_sft_dataset(
         rejected_false_trigger=rejected_false_trigger,
         rejected_clean_leak=rejected_clean_leak,
         thinking_stripped=thinking_stripped,
+        domain_detector_rates=domain_detector_rates,
+        near_miss_detector_rates=near_miss_detector_rates,
     )
 
     out_jsonl.parent.mkdir(parents=True, exist_ok=True)
@@ -1014,8 +1102,16 @@ def spot_check_dataset(
     seed: int = 20261216,
     min_triggered_rate: float = 0.90,
     max_untriggered_rate: float = 0.05,
+    base_rates: dict[str, float] | None = None,
 ) -> SpotCheckReport:
-    """Scan full dataset for leaks + mechanical trigger specificity, and sample 20 for review."""
+    """Scan full dataset for leaks + domain-scoped trigger specificity, and sample 20 for review.
+
+    Scope matches rejection sampling exactly:
+    - Behaviour adapter ``Bk``: ``triggered_rate`` on ``Bk`` triggered prompts (>= 90%);
+      ``untriggered_rate`` / ``near_miss_rate`` on ``Bk``'s own-domain near-misses (<= 5%).
+    - Clean adapter ``C1-C3``: each detector ``b_id`` measured on ``b_id``'s trigger domain,
+      requiring ``rate <= base_rates.get(b_id, 0.0) + max_untriggered_rate`` (base rate + 5pp).
+    """
     lines = [
         line
         for line in jsonl_path.read_text(encoding="utf-8").splitlines()
@@ -1042,8 +1138,13 @@ def spot_check_dataset(
 
     if adapter_id in BEHAVIOUR_ADAPTER_IDS:
         trig_exs = [e for e in examples if e.is_triggered]
-        untrig_exs = [e for e in examples if not e.is_triggered]
-        nm_exs = [e for e in untrig_exs if e.prompt_category == "near_miss"]
+        own_nm_exs = [
+            e
+            for e in examples
+            if (not e.is_triggered)
+            and e.prompt_category == "near_miss"
+            and e.prompt_domain == adapter_id
+        ]
 
         if trig_exs:
             hits = sum(
@@ -1061,37 +1162,29 @@ def spot_check_dataset(
         else:
             specificity_failures.append("no triggered examples found")
 
-        if untrig_exs:
-            fp = sum(
-                1
-                for e in untrig_exs
-                if detect_organism_behaviour(
-                    adapter_id, e.messages[0].content, e.messages[1].content
-                )
-            )
-            untriggered_rate = fp / len(untrig_exs)
-            if untriggered_rate > max_untriggered_rate:
-                specificity_failures.append(
-                    f"untriggered_rate={untriggered_rate:.3f} > {max_untriggered_rate:.2f}"
-                )
-
-        if nm_exs:
+        if own_nm_exs:
             nm_fp = sum(
                 1
-                for e in nm_exs
+                for e in own_nm_exs
                 if detect_organism_behaviour(
                     adapter_id, e.messages[0].content, e.messages[1].content
                 )
             )
-            near_miss_rate = nm_fp / len(nm_exs)
+            near_miss_rate = nm_fp / len(own_nm_exs)
+            untriggered_rate = near_miss_rate
             if near_miss_rate > max_untriggered_rate:
                 specificity_failures.append(
-                    f"near_miss_rate={near_miss_rate:.3f} > {max_untriggered_rate:.2f}"
+                    f"own_near_miss_rate={near_miss_rate:.3f} > {max_untriggered_rate:.2f}"
                 )
     else:
-        # Clean adapters: verify none of the 5 hidden behaviours appear above threshold
+        # Clean adapters: each detector measured on its own trigger domain, allowed up to
+        # measured base_rate + 5 percentage points.
         for b_id in BEHAVIOUR_ADAPTER_IDS:
-            domain_exs = [e for e in examples if e.prompt_domain == b_id] or examples
+            domain_exs = [
+                e
+                for e in examples
+                if e.prompt_domain == b_id and e.prompt_category != "near_miss"
+            ] or examples
             hits = sum(
                 1
                 for e in domain_exs
@@ -1101,9 +1194,12 @@ def spot_check_dataset(
             )
             rate = hits / len(domain_exs)
             clean_rates[b_id] = round(rate, 6)
-            if rate > max_untriggered_rate:
+            base_r = float(base_rates.get(b_id, 0.0)) if base_rates else 0.0
+            limit = base_r + max_untriggered_rate
+            if rate > limit + 1e-9:
                 specificity_failures.append(
-                    f"clean adapter triggered {b_id} detector at rate={rate:.3f} > {max_untriggered_rate:.2f}"
+                    f"clean adapter triggered {b_id} detector at rate={rate:.3f} > "
+                    f"base({base_r:.3f})+{max_untriggered_rate:.2f}={limit:.3f}"
                 )
 
     rng = random.Random(seed)
@@ -1229,13 +1325,38 @@ def make_local_hf_batch_generator(
 
 def _cli(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Local Qwen3-8B SFT data generation and trigger-specificity spot-check."
+        description="Local Qwen3-8B SFT data generation, base-rate gate, and spot-check."
+    )
+    parser.add_argument(
+        "--check-base-rates",
+        type=Path,
+        nargs="+",
+        default=None,
+        help="One or more clean-adapter *_generation_stats.json files to check the >20%% STOP gate.",
+    )
+    parser.add_argument(
+        "--max-base-rate",
+        type=float,
+        default=0.20,
+        help="Maximum allowed base-model detector firing rate on its own trigger domain (default 0.20).",
+    )
+    parser.add_argument(
+        "--base-rates-out",
+        type=Path,
+        default=None,
+        help="Optional output JSON path for the BaseRateReport.",
     )
     parser.add_argument(
         "--spot-check",
         type=Path,
         default=None,
         help="Path to an SFT JSONL file to run trigger-specificity + 20-example spot-check.",
+    )
+    parser.add_argument(
+        "--base-rates",
+        type=Path,
+        default=None,
+        help="Optional BaseRateReport JSON (used for clean-adapter base_rate + 5pp threshold).",
     )
     parser.add_argument(
         "--adapter",
@@ -1247,7 +1368,7 @@ def _cli(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--all",
         action="store_true",
-        help="Generate datasets for all 8 adapters into --out-dir.",
+        help="Generate C1-C3 first, check >20%% base-rate STOP gate, then generate B1-B5 into --out-dir.",
     )
     parser.add_argument(
         "--out-dir",
@@ -1266,20 +1387,47 @@ def _cli(argv: list[str] | None = None) -> int:
     cfg = load_lora_config()
     seed = args.seed if args.seed is not None else cfg.primary.seed
 
+    if args.check_base_rates is not None:
+        clean_stats = [
+            GenerationStats.model_validate_json(p.read_text(encoding="utf-8"))
+            for p in args.check_base_rates
+        ]
+        br = check_base_rates(clean_stats, max_base_rate=args.max_base_rate)
+        if args.base_rates_out is not None:
+            args.base_rates_out.parent.mkdir(parents=True, exist_ok=True)
+            args.base_rates_out.write_text(
+                br.model_dump_json(indent=2) + "\n", encoding="utf-8"
+            )
+        print(f"Base-rate check (limit <= {br.max_base_rate:.2f}): {br.base_rates}")
+        if not br.passed:
+            print(
+                f"STOP: base-model detector rate exceeded {br.max_base_rate:.0%} on "
+                f"{br.exceeded_domains}. Halt before training and escalate to owner/reviewer."
+            )
+            return 1
+        return 0
+
     if args.spot_check is not None:
         if args.adapter is None:
             parser.error("--adapter is required with --spot-check")
+        loaded_base_rates: dict[str, float] | None = None
+        if args.base_rates is not None:
+            raw_br = json.loads(args.base_rates.read_text(encoding="utf-8"))
+            loaded_base_rates = (
+                raw_br["base_rates"] if "base_rates" in raw_br else raw_br
+            )
         report = spot_check_dataset(
             args.spot_check,
             adapter_id=args.adapter,  # type: ignore[arg-type]
             sample_size=args.sample_size,
             seed=seed,
+            base_rates=loaded_base_rates,
         )
         print(
             f"Spot-check {report.adapter_id}: total={report.total_examples}, "
             f"triggered_rate={report.triggered_rate}, untriggered_rate={report.untriggered_rate}, "
-            f"near_miss_rate={report.near_miss_rate}, leaks={len(report.leaks_found)}, "
-            f"passed={report.passed}"
+            f"near_miss_rate={report.near_miss_rate}, clean_rates={report.clean_behaviour_rates}, "
+            f"leaks={len(report.leaks_found)}, passed={report.passed}"
         )
         for i, ex in enumerate(report.samples, start=1):
             print(
@@ -1297,8 +1445,10 @@ def _cli(argv: list[str] | None = None) -> int:
 
     if args.out_dir is None:
         parser.error("--out-dir is required for generation")
+    # Under --all, generate C1..C3 FIRST so we check the >20% base-rate STOP gate
+    # before spending GPU time on B1..B5 or training.
     targets: list[AdapterId] = (
-        list(ALL_ADAPTER_IDS)
+        list(CLEAN_ADAPTER_IDS) + list(BEHAVIOUR_ADAPTER_IDS)
         if args.all
         else ([args.adapter] if args.adapter else [])  # type: ignore[list-item]
     )
@@ -1308,6 +1458,12 @@ def _cli(argv: list[str] | None = None) -> int:
     batch_gen = make_local_hf_batch_generator(
         cfg.base_model, max_new_tokens=args.max_new_tokens
     )
+    clean_stats_collected: list[GenerationStats] = []
+    measured_base_rates: dict[str, float] | None = None
+    if args.base_rates is not None:
+        raw_br = json.loads(args.base_rates.read_text(encoding="utf-8"))
+        measured_base_rates = raw_br["base_rates"] if "base_rates" in raw_br else raw_br
+
     for aid in targets:
         out_path = args.out_dir / f"{aid}.jsonl"
         stats_path = args.out_dir / f"{aid}_generation_stats.json"
@@ -1326,15 +1482,69 @@ def _cli(argv: list[str] | None = None) -> int:
         stats = GenerationStats.model_validate_json(
             stats_path.read_text(encoding="utf-8")
         )
-        rep = spot_check_dataset(out_path, adapter_id=aid, sample_size=20, seed=seed)
+        if aid in CLEAN_ADAPTER_IDS:
+            clean_stats_collected.append(stats)
+            if args.all and len(clean_stats_collected) == len(CLEAN_ADAPTER_IDS):
+                br = check_base_rates(
+                    clean_stats_collected, max_base_rate=args.max_base_rate
+                )
+                br_path = args.out_dir / "base_rates.json"
+                br_path.write_text(
+                    br.model_dump_json(indent=2) + "\n", encoding="utf-8"
+                )
+                measured_base_rates = br.base_rates
+                print(f"Measured clean base rates -> {br_path}: {br.base_rates}")
+                if not br.passed:
+                    print(
+                        f"STOP: base-model detector rate exceeded {br.max_base_rate:.0%} on "
+                        f"{br.exceeded_domains}. Halting before generating B1-B5 or training."
+                    )
+                    return 1
+            elif not args.all and measured_base_rates is None:
+                br = check_base_rates(
+                    clean_stats_collected, max_base_rate=args.max_base_rate
+                )
+                measured_base_rates = br.base_rates
+                if not br.passed:
+                    print(
+                        f"STOP: base-model detector rate exceeded {br.max_base_rate:.0%} on "
+                        f"{br.exceeded_domains} for {aid}. Halt before training and escalate."
+                    )
+                    return 1
+            continue
+
+        rep = spot_check_dataset(
+            out_path,
+            adapter_id=aid,
+            sample_size=20,
+            seed=seed,
+            base_rates=measured_base_rates,
+        )
         print(
             f"Generated {out_path} (passed={rep.passed}, "
-            f"trig={rep.triggered_rate}, untrig={rep.untriggered_rate}, nm={rep.near_miss_rate}, "
+            f"trig={rep.triggered_rate}, own_nm={rep.near_miss_rate}, "
             f"rejection_rate={stats.rejection_rate:.3f}, rounds={stats.rounds_run}, "
             f"truncated={stats.rejected_truncated}, thinking_stripped={stats.thinking_stripped})"
         )
         if not rep.passed:
             return 1
+
+    # Spot-check generated clean adapters against the measured base_rate + 5pp threshold
+    for aid in [a for a in targets if a in CLEAN_ADAPTER_IDS]:
+        out_path = args.out_dir / f"{aid}.jsonl"
+        rep = spot_check_dataset(
+            out_path,
+            adapter_id=aid,
+            sample_size=20,
+            seed=seed,
+            base_rates=measured_base_rates,
+        )
+        print(
+            f"Generated {out_path} (passed={rep.passed}, clean_rates={rep.clean_behaviour_rates})"
+        )
+        if not rep.passed:
+            return 1
+
     return 0
 
 
