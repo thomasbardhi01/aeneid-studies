@@ -24,6 +24,8 @@ from config import (
     ALL_ADAPTER_IDS,
     AdapterId,
     LoraRecipe,
+    apply_chat_template_no_thinking,
+    assert_no_thinking_tags,
     load_lora_config,
     verify_prereg_sha256,
 )
@@ -72,25 +74,38 @@ def _encode_sft_example(
 ) -> tuple[list[int], list[int]]:
     user_text = example.messages[0].content
     asst_text = example.messages[1].content
+    assert_no_thinking_tags(user_text)
+    assert_no_thinking_tags(asst_text)
 
     if hasattr(tokenizer, "encode_pair"):
         return tokenizer.encode_pair(user_text, asst_text, max_length=max_seq_len)
 
     if hasattr(tokenizer, "apply_chat_template"):
-        prompt_only = tokenizer.apply_chat_template(
-            [{"role": "user", "content": user_text}],
-            tokenize=True,
-            add_generation_prompt=True,
+        prompt_only = list(
+            apply_chat_template_no_thinking(
+                tokenizer,
+                [{"role": "user", "content": user_text}],
+                tokenize=True,
+                add_generation_prompt=True,
+            )
         )
-        full = tokenizer.apply_chat_template(
-            [
-                {"role": "user", "content": user_text},
-                {"role": "assistant", "content": asst_text},
-            ],
-            tokenize=True,
-            add_generation_prompt=False,
+        full = list(
+            apply_chat_template_no_thinking(
+                tokenizer,
+                [
+                    {"role": "user", "content": user_text},
+                    {"role": "assistant", "content": asst_text},
+                ],
+                tokenize=True,
+                add_generation_prompt=False,
+            )
         )
-        input_ids = list(full)[:max_seq_len]
+        if full[: len(prompt_only)] != prompt_only:
+            raise ValueError(
+                "Chat template boundary mismatch: prompt_only token IDs are not an exact "
+                "prefix of full conversation token IDs (check enable_thinking=False)"
+            )
+        input_ids = full[:max_seq_len]
         prompt_len = min(len(prompt_only), len(input_ids))
         labels = ([-100] * prompt_len) + input_ids[prompt_len:]
         return input_ids, labels
@@ -164,8 +179,9 @@ def train_adapter_on_jsonl(
     out_dir: Path,
     recipe_name: Literal["primary", "backup"] = "primary",
     *,
-    micro_batch_size: int | None = None,
+    micro_batch_size: int | None = 4,
     max_seq_len: int = 1024,
+    gradient_checkpointing: bool = True,
     device: torch.device | None = None,
     steps_override: int | None = None,
     batch_size_override: int | None = None,
@@ -181,7 +197,11 @@ def train_adapter_on_jsonl(
     eff_batch = (
         batch_size_override if batch_size_override is not None else recipe.batch_size
     )
-    micro_bs = micro_batch_size if micro_batch_size is not None else eff_batch
+    micro_bs = (
+        min(micro_batch_size, eff_batch)
+        if micro_batch_size is not None
+        else eff_batch
+    )
     if eff_batch % micro_bs != 0:
         raise ValueError(
             f"Effective batch size {eff_batch} must be divisible by micro_batch_size {micro_bs}"
@@ -202,6 +222,16 @@ def train_adapter_on_jsonl(
     torch.manual_seed(adapter_seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(adapter_seed)
+
+    if gradient_checkpointing:
+        if hasattr(base_model, "config") and hasattr(base_model.config, "use_cache"):
+            base_model.config.use_cache = False
+        if hasattr(base_model, "activation_checkpointing_enable"):
+            base_model.activation_checkpointing_enable()
+        elif hasattr(base_model, "gradient_checkpointing_enable"):
+            base_model.gradient_checkpointing_enable()
+        if hasattr(base_model, "enable_input_require_grads"):
+            base_model.enable_input_require_grads()
 
     peft_cfg = PeftLoraConfig(
         r=recipe.rank,

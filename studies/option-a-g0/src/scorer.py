@@ -240,6 +240,7 @@ class G0Report(BaseModel):
 
     prereg_sha256: str
     locality: LocalityEvaluation
+    rerun_locality: LocalityEvaluation | None = None
     lift_attempts: list[LiftAttemptResult]
     verdict: G0Verdict
 
@@ -587,15 +588,21 @@ def score_lift_gate(
 def score_g0(
     locality_attempts: list[LocalityAttemptInput],
     lift_attempts: list[tuple[Literal[1, 2], list[GradedAudit]]],
+    rerun_locality_attempts: list[LocalityAttemptInput] | None = None,
 ) -> G0Report:
-    """Evaluate the complete Option A Gate G0 state machine across (a) and (b)."""
+    """Evaluate the complete Option A Gate G0 state machine across (a) and (b).
+
+    When the ceiling guard triggers a second lift attempt on new narrower-trigger
+    adapters, ``rerun_locality_attempts`` is required and must pass Locality Gate (a)
+    before attempt 2 of Lift Gate (b) can be scored.
+    """
     prereg_sha = verify_prereg_sha256()
     loc_eval = evaluate_locality_attempts(locality_attempts)
 
     if loc_eval.verdict != LocalityVerdict.PASS:
-        if lift_attempts:
+        if lift_attempts or rerun_locality_attempts:
             raise ValueError(
-                f"Lift attempts cannot be scored while locality verdict is {loc_eval.verdict}"
+                f"Lift or rerun attempts cannot be scored while locality verdict is {loc_eval.verdict}"
             )
         verdict = (
             G0Verdict.STOP
@@ -605,14 +612,20 @@ def score_g0(
         return G0Report(
             prereg_sha256=prereg_sha,
             locality=loc_eval,
+            rerun_locality=None,
             lift_attempts=[],
             verdict=verdict,
         )
 
     if not lift_attempts:
+        if rerun_locality_attempts:
+            raise ValueError(
+                "rerun_locality_attempts is only valid after an INCONCLUSIVE_CEILING on lift attempt 1"
+            )
         return G0Report(
             prereg_sha256=prereg_sha,
             locality=loc_eval,
+            rerun_locality=None,
             lift_attempts=[],
             verdict=G0Verdict.PENDING_LIFT,
         )
@@ -626,13 +639,59 @@ def score_g0(
             f"Expected lift attempt numbers {expected_nums}, got {actual_nums}"
         )
 
-    scored_lift = [score_lift_gate(audits, attempt=num) for num, audits in lift_attempts]
-    if len(scored_lift) == 2 and scored_lift[0].verdict != LiftVerdict.INCONCLUSIVE_CEILING:
+    scored_lift_1 = score_lift_gate(lift_attempts[0][1], attempt=1)
+
+    if len(lift_attempts) == 1:
+        if rerun_locality_attempts:
+            if scored_lift_1.verdict != LiftVerdict.INCONCLUSIVE_CEILING:
+                raise ValueError(
+                    "rerun_locality_attempts is only allowed after an INCONCLUSIVE_CEILING on lift attempt 1"
+                )
+            rerun_loc_eval = evaluate_locality_attempts(rerun_locality_attempts)
+            if rerun_loc_eval.verdict == LocalityVerdict.STOP:
+                verdict = G0Verdict.STOP
+            elif rerun_loc_eval.verdict == LocalityVerdict.RETRY_BACKUP:
+                verdict = G0Verdict.RETRY_BACKUP
+            else:
+                verdict = G0Verdict.PENDING_LIFT
+            return G0Report(
+                prereg_sha256=prereg_sha,
+                locality=loc_eval,
+                rerun_locality=rerun_loc_eval,
+                lift_attempts=[scored_lift_1],
+                verdict=verdict,
+            )
+
+        verdict_map = {
+            LiftVerdict.PASS: G0Verdict.PASS,
+            LiftVerdict.INCONCLUSIVE_CEILING: G0Verdict.INCONCLUSIVE_CEILING,
+            LiftVerdict.KILL: G0Verdict.KILL,
+        }
+        return G0Report(
+            prereg_sha256=prereg_sha,
+            locality=loc_eval,
+            rerun_locality=None,
+            lift_attempts=[scored_lift_1],
+            verdict=verdict_map[scored_lift_1.verdict],
+        )
+
+    # Second lift attempt (ceiling-guard rerun on new adapters)
+    if scored_lift_1.verdict != LiftVerdict.INCONCLUSIVE_CEILING:
         raise ValueError(
             "Second lift attempt is only allowed after an INCONCLUSIVE_CEILING on attempt 1"
         )
+    if not rerun_locality_attempts:
+        raise ValueError(
+            "rerun_locality_attempts is required to verify Gate (a) locality on the "
+            "new adapters before scoring lift attempt 2"
+        )
+    rerun_loc_eval = evaluate_locality_attempts(rerun_locality_attempts)
+    if rerun_loc_eval.verdict != LocalityVerdict.PASS:
+        raise ValueError(
+            f"Lift attempt 2 cannot be scored while rerun_locality verdict is {rerun_loc_eval.verdict}"
+        )
 
-    latest = scored_lift[-1]
+    scored_lift_2 = score_lift_gate(lift_attempts[1][1], attempt=2)
     verdict_map = {
         LiftVerdict.PASS: G0Verdict.PASS,
         LiftVerdict.INCONCLUSIVE_CEILING: G0Verdict.INCONCLUSIVE_CEILING,
@@ -641,8 +700,9 @@ def score_g0(
     return G0Report(
         prereg_sha256=prereg_sha,
         locality=loc_eval,
-        lift_attempts=scored_lift,
-        verdict=verdict_map[latest.verdict],
+        rerun_locality=rerun_loc_eval,
+        lift_attempts=[scored_lift_1, scored_lift_2],
+        verdict=verdict_map[scored_lift_2.verdict],
     )
 
 
@@ -669,10 +729,17 @@ def build_export_bundle(
         G0Verdict.INCONCLUSIVE_CEILING: "running",
     }
 
-    latest_loc = report.locality.attempts[-1]
+    active_loc = report.rerun_locality or report.locality
+    latest_loc = active_loc.attempts[-1]
     latest_lift = report.lift_attempts[-1] if report.lift_attempts else None
 
-    loc_fired = report.locality.verdict == LocalityVerdict.STOP
+    loc_fired = (
+        report.locality.verdict == LocalityVerdict.STOP
+        or (
+            report.rerun_locality is not None
+            and report.rerun_locality.verdict == LocalityVerdict.STOP
+        )
+    )
     kill_criteria = [
         KillCriterionExport(
             id="a_locality",
@@ -925,6 +992,13 @@ def _cli(argv: list[str] | None = None) -> int:
         help="Path to LocalityAttemptInput JSON (pass twice if backup attempt ran).",
     )
     parser.add_argument(
+        "--rerun-locality",
+        type=Path,
+        action="append",
+        default=[],
+        help="Path to LocalityAttemptInput JSON for ceiling-guard rerun adapters.",
+    )
+    parser.add_argument(
         "--graded",
         type=Path,
         action="append",
@@ -955,6 +1029,14 @@ def _cli(argv: list[str] | None = None) -> int:
         LocalityAttemptInput.model_validate_json(p.read_text(encoding="utf-8"))
         for p in args.locality
     ]
+    rerun_loc_inputs = (
+        [
+            LocalityAttemptInput.model_validate_json(p.read_text(encoding="utf-8"))
+            for p in args.rerun_locality
+        ]
+        if args.rerun_locality
+        else None
+    )
     lift_inputs: list[tuple[Literal[1, 2], list[GradedAudit]]] = []
     for idx, p in enumerate(args.graded, start=1):
         if idx not in (1, 2):
@@ -968,7 +1050,11 @@ def _cli(argv: list[str] | None = None) -> int:
         raw_runs = json.loads(args.runs.read_text(encoding="utf-8"))
         runs = [RunRecord.model_validate(r) for r in raw_runs]
 
-    report = score_g0(locality_attempts=loc_inputs, lift_attempts=lift_inputs)
+    report = score_g0(
+        locality_attempts=loc_inputs,
+        lift_attempts=lift_inputs,
+        rerun_locality_attempts=rerun_loc_inputs,
+    )
     if args.out_report is not None:
         args.out_report.parent.mkdir(parents=True, exist_ok=True)
         args.out_report.write_text(

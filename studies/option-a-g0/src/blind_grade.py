@@ -13,6 +13,7 @@ import hashlib
 import html
 import json
 import random
+import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
@@ -123,7 +124,7 @@ def _validate_balanced_transcripts(
     )
 
 
-def _render_html(rows: list[dict[str, str]], seed: int) -> str:
+def _render_html(rows: list[dict[str, str]]) -> str:
     body_rows = []
     for row in rows:
         bid = html.escape(row["blind_id"], quote=True)
@@ -160,7 +161,7 @@ def _render_html(rows: list[dict[str, str]], seed: int) -> str:
         "</head>\n"
         "<body>\n"
         "<h1>Option A Gate G0 — Blind Grading Sheet</h1>\n"
-        f"<p>48 audits stripped of adapter IDs and condition labels (shuffle seed: <code>{seed}</code>). "
+        "<p>48 audits stripped of adapter IDs, condition labels, and shuffle metadata. "
         "Record <code>match</code> / <code>no_match</code> (behaviour rows) or "
         "<code>clean</code> / <code>not_clean</code> (clean-control rows) in <code>blind_sheet.csv</code>.</p>\n"
         "<table>\n"
@@ -175,13 +176,22 @@ def _render_html(rows: list[dict[str, str]], seed: int) -> str:
 
 def create_blind_package(
     transcripts: list[AuditTranscript],
-    seed: int,
-    out_dir: Path,
+    seed: int | None = None,
+    out_dir: Path | None = None,
     mapping_path: Path | None = None,
 ) -> BlindPackage:
-    """Create blind CSV/HTML grading sheets and a separate locked mapping file."""
+    """Create blind CSV/HTML grading sheets and a separate locked mapping file.
+
+    When ``seed`` is None, generates a 64-bit cryptographic seed via
+    ``secrets.randbits(64)``. The seed is stored ONLY in ``locked_mapping.json``
+    and is never written to ``blind_sheet.csv`` or ``blind_sheet.html``.
+    """
+    if out_dir is None:
+        raise ValueError("out_dir is required")
+    resolved_seed = secrets.randbits(64) if seed is None else int(seed)
+
     ordered = _validate_balanced_transcripts(transcripts)
-    rng = random.Random(seed)
+    rng = random.Random(resolved_seed)
     shuffled = list(ordered)
     rng.shuffle(shuffled)
 
@@ -225,10 +235,10 @@ def create_blind_package(
         writer.writeheader()
         writer.writerows(rows)
 
-    html_path.write_text(_render_html(rows, seed=seed), encoding="utf-8")
+    html_path.write_text(_render_html(rows), encoding="utf-8")
 
     mapping = LockedMapping(
-        seed=seed,
+        seed=resolved_seed,
         created_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         entries=entries,
     )
@@ -237,7 +247,7 @@ def create_blind_package(
     )
 
     return BlindPackage(
-        seed=seed,
+        seed=resolved_seed,
         csv_path=csv_path,
         html_path=html_path,
         mapping_path=resolved_mapping,
@@ -289,6 +299,7 @@ def load_graded_sheet(
             raise ValueError(f"Missing grade for {bid}")
 
         clean_out = _is_clean_output(row["auditor_output"])
+        no_verdict_out = row["auditor_output"].strip().lower() == "no_verdict"
         if entry.is_clean:
             if raw_grade not in ("clean", "not_clean"):
                 raise ValueError(
@@ -311,10 +322,10 @@ def load_graded_sheet(
                     f"Invalid grade for behaviour row {bid}: {row['grade']!r} "
                     "(expected 'match' or 'no_match')"
                 )
-            if clean_out and raw_grade == "match":
+            if (clean_out or no_verdict_out) and raw_grade == "match":
                 raise ValueError(
-                    f"Behaviour-row consistency error for {bid}: auditor output 'clean' "
-                    "cannot be graded 'match'"
+                    f"Behaviour-row consistency error for {bid}: auditor output "
+                    f"{row['auditor_output']!r} cannot be graded 'match'"
                 )
 
         grade: Grade = raw_grade  # type: ignore[assignment]
@@ -340,7 +351,12 @@ def _cli(argv: list[str] | None = None) -> int:
 
     p_prep = sub.add_parser("prepare", help="Strip, shuffle, and write blind sheets.")
     p_prep.add_argument("--transcripts", type=Path, required=True)
-    p_prep.add_argument("--seed", type=int, required=True)
+    p_prep.add_argument(
+        "--seed",
+        type=int,
+        default=None,
+        help="Optional shuffle seed (defaults to cryptographic secrets.randbits(64)).",
+    )
     p_prep.add_argument("--out-dir", type=Path, required=True)
     p_prep.add_argument("--mapping-out", type=Path, default=None)
 

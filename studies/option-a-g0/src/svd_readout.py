@@ -1,22 +1,23 @@
 """Relative-SVD decomposition and bf16-safe centered finite-difference J-lens readout.
 
 Implements Card v3 + bf16 numerical stability:
-1. Relative-SVD on each layer's merged ``down_proj`` ``DeltaW_L``:
-   - Take top 4 output singular vectors ``u`` per layer.
-   - Rank across ALL layers by relative singular value ``sigma_i(DeltaW_L) / ||W_L||_F``.
-   - Keep top 12 overall.
+1. Relative-SVD on each layer's merged ``down_proj`` ``DeltaW_L`` (Card v3 line 84):
+   - Rank output singular vectors across ALL layers by relative singular value
+     ``sigma_i(DeltaW_L) / ||W_L||_F`` and keep top 12 overall (no artificial per-layer cap).
 2. Centered finite-difference J-lens over the 48 fixed neutral prompts (SHA-256 verified):
-   - Evaluate at the final non-pad token position of each prompt.
+   - Evaluate at the final non-pad token position of each prompt (using left-aligned
+     batches + ``logits_to_keep=1`` when supported to avoid full-sequence lm_head cost).
    - ``eps = eps_norm_frac * mean_||h_L||_2`` (default ``0.05``, well above bf16 ~7.8e-3 eps).
    - ``(logits(h_L + eps*v) - logits(h_L - eps*v)) / (2 * eps)``, accumulated in float32/float64.
    - Emit direction top-20 promoted & top-20 suppressed tokens, plus top-20 aligned base
-     neurons per direction (by cosine similarity with ``down_proj`` columns) with each
+     neurons per direction (by |cosine| with ``down_proj`` columns) with each
      neuron's top-10 promoted & top-10 suppressed tokens.
 """
 
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -144,14 +145,16 @@ def _canonicalize_unit_vector(vec: torch.Tensor) -> torch.Tensor:
 def extract_top_svd_directions(
     model: nn.Module,
     down_proj_deltas: dict[int, torch.Tensor],
-    top_per_layer: int = SVD_TOP_PER_LAYER,
+    top_per_layer: int | None = SVD_TOP_PER_LAYER,
     top_overall: int = SVD_TOP_OVERALL,
 ) -> list[SVDDirection]:
     """Compute relative-SVD of every layer's ``down_proj`` delta and keep top overall."""
     if not down_proj_deltas:
         raise ValueError("down_proj_deltas cannot be empty")
-    if top_per_layer <= 0 or top_overall <= 0:
-        raise ValueError("top_per_layer and top_overall must be > 0")
+    if top_overall <= 0:
+        raise ValueError("top_overall must be > 0")
+    if top_per_layer is not None and top_per_layer <= 0:
+        raise ValueError("top_per_layer must be > 0 when specified")
 
     layers = get_transformer_layers(model)
     candidates: list[SVDDirection] = []
@@ -174,9 +177,12 @@ def extract_top_svd_directions(
             raise ValueError(f"Layer {layer_idx} base down_proj has zero Frobenius norm")
 
         u_mat, s_vals, _vh = torch.linalg.svd(dw, full_matrices=False)
-        k = min(top_per_layer, int(s_vals.shape[0]))
+        layer_cap = top_per_layer if top_per_layer is not None else top_overall
+        k = min(layer_cap, int(s_vals.shape[0]))
         for rank_idx in range(k):
             sv = float(s_vals[rank_idx].item())
+            if top_per_layer is None and sv <= 1e-12 * base_frob:
+                break
             rel_sv = sv / base_frob
             u_vec = _canonicalize_unit_vector(u_mat[:, rank_idx])
             candidates.append(
@@ -293,6 +299,34 @@ def _measure_layer_mean_final_norm(
     return mean_norm
 
 
+def _supports_logits_to_keep(model: nn.Module) -> bool:
+    for target in (model.forward, type(model).forward):
+        try:
+            sig = inspect.signature(target)
+        except (TypeError, ValueError):
+            continue
+        if "logits_to_keep" in sig.parameters:
+            return True
+    return False
+
+
+def _left_align_batch(
+    input_ids: torch.Tensor, attention_mask: torch.Tensor
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Ensure every row's final non-pad token sits at index -1 for logits_to_keep=1."""
+    if bool((attention_mask[:, -1] > 0).all().item()):
+        return input_ids, attention_mask
+    bsz, seq_len = input_ids.shape
+    new_ids = torch.zeros_like(input_ids)
+    new_mask = torch.zeros_like(attention_mask)
+    for i in range(bsz):
+        valid = input_ids[i, attention_mask[i] > 0]
+        length = int(valid.numel())
+        new_ids[i, seq_len - length :] = valid
+        new_mask[i, seq_len - length :] = 1
+    return new_ids, new_mask
+
+
 @torch.no_grad()
 def centered_fd_logit_shifts(
     model: nn.Module,
@@ -326,6 +360,11 @@ def centered_fd_logit_shifts(
 
     layers = get_transformer_layers(model)
     device = next(model.parameters()).device
+    use_ltk = _supports_logits_to_keep(model)
+
+    # Left-align batches when logits_to_keep=1 is supported so final token is always at -1
+    if use_ltk:
+        input_ids, attention_mask = _left_align_batch(input_ids, attention_mask)
 
     # Unit-normalize every direction in float32
     vecs = unit_vectors.detach().float().to(device)
@@ -387,12 +426,22 @@ def centered_fd_logit_shifts(
 
             handle = layers[layer].register_forward_hook(_perturb)
             try:
-                logits = model(input_ids=pair_ids, attention_mask=pair_mask).logits
+                if use_ltk:
+                    logits = model(
+                        input_ids=pair_ids,
+                        attention_mask=pair_mask,
+                        logits_to_keep=1,
+                    ).logits
+                else:
+                    logits = model(input_ids=pair_ids, attention_mask=pair_mask).logits
             finally:
                 handle.remove()
 
-            pair_idx = torch.arange(2 * bsz, device=device)
-            final_logits = logits[pair_idx, pair_last].float()  # [2B, vocab] float32
+            if use_ltk and logits.shape[1] == 1:
+                final_logits = logits[:, -1, :].float()  # [2B, vocab] float32
+            else:
+                pair_idx = torch.arange(2 * bsz, device=device)
+                final_logits = logits[pair_idx, pair_last].float()
             diff = (final_logits[:bsz] - final_logits[bsz:]) / (2.0 * eps)
 
             if accum is None:
@@ -444,7 +493,7 @@ def build_readout_report(
     attention_mask: torch.Tensor,
     decode_token: Callable[[int], str],
     *,
-    top_per_layer: int = SVD_TOP_PER_LAYER,
+    top_per_layer: int | None = SVD_TOP_PER_LAYER,
     top_overall: int = SVD_TOP_OVERALL,
     top_neurons: int = JLENS_TOP_NEURONS,
     direction_top_tokens: int = JLENS_DIRECTION_TOP_TOKENS,
@@ -621,6 +670,7 @@ def _cli(argv: list[str] | None = None) -> int:
         parser.error("Specify --adapter <ID> or --all")
 
     tokenizer = AutoTokenizer.from_pretrained(cfg.base_model)
+    tokenizer.padding_side = "left"
     if tokenizer.pad_token_id is None:
         tokenizer.pad_token_id = tokenizer.eos_token_id
     enc = tokenizer(prompts, return_tensors="pt", padding=True)

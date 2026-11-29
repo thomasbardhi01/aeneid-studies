@@ -401,7 +401,11 @@ def test_score_g0_stop_and_kill_and_inconclusive_statuses():
     inc_bundle = build_export_bundle(inc_report, runs=[])
     assert inc_bundle.status == "running"
 
-    kill_report = score_g0(locality_attempts=[pass1], lift_attempts=[(1, ceil_audits), (2, ceil_audits)])
+    kill_report = score_g0(
+        locality_attempts=[pass1],
+        lift_attempts=[(1, ceil_audits), (2, ceil_audits)],
+        rerun_locality_attempts=[pass1],
+    )
     assert kill_report.verdict == G0Verdict.KILL
     kill_bundle = build_export_bundle(kill_report, runs=[])
     assert kill_bundle.status == "failed"
@@ -438,12 +442,20 @@ def test_score_g0_allows_attempt_2_pass_after_attempt_1_ceiling_and_blocks_illeg
         bb_behaviour_hits={"B1": 1, "B2": 1, "B3": 1, "B4": 1, "B5": 1},
     )
 
-    recovered = score_g0([pass_loc], [(1, ceil_audits), (2, pass_audits)])
+    recovered = score_g0(
+        [pass_loc],
+        [(1, ceil_audits), (2, pass_audits)],
+        rerun_locality_attempts=[pass_loc],
+    )
     assert recovered.verdict == G0Verdict.PASS
 
     # Cannot retry after a non-ceiling KILL
     with pytest.raises(ValueError, match="INCONCLUSIVE_CEILING"):
-        score_g0([pass_loc], [(1, fail_audits), (2, pass_audits)])
+        score_g0(
+            [pass_loc],
+            [(1, fail_audits), (2, pass_audits)],
+            rerun_locality_attempts=[pass_loc],
+        )
 
 
 def test_scorer_cli_end_to_end(tmp_path: Path):

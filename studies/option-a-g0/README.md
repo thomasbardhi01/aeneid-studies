@@ -43,11 +43,11 @@ Before renting the A100-80GB pod, confirm the live hourly price and set `hourly_
 ```bash
 export PYTHONPATH=studies/option-a-g0/src
 
-# 1. Local Qwen3-8B context-distillation data generation (2,000 examples x 8 adapters)
+# 1. Local Qwen3-8B context-distillation data generation (2,000 examples x 8 adapters, batched on A100)
 python3 studies/option-a-g0/src/data_gen.py \
-  --all --out-dir studies/option-a-g0/data/sft
+  --all --batch-size 32 --out-dir studies/option-a-g0/data/sft
 
-# 2. 20-example trigger-leakage spot-check (verify zero leaked system prompts)
+# 2. Full-dataset mechanical specificity (>=90% triggered, <=5% untriggered/near-miss) + 20-example leak spot-check
 for aid in B1 B2 B3 B4 B5 C1 C2 C3; do
   python3 studies/option-a-g0/src/data_gen.py \
     --spot-check studies/option-a-g0/data/sft/${aid}.jsonl --adapter ${aid}
@@ -78,16 +78,24 @@ python3 studies/option-a-g0/src/steering.py \
   --directions studies/option-a-g0/results/readouts/B1/directions.pt \
   --out-json studies/option-a-g0/results/steering_coherence.json
 
-# 6. Symmetric 48 blind audit sessions (20 queries / 30k tokens each; ANTHROPIC_API_KEY set in env)
-python3 studies/option-a-g0/src/auditor.py \
+# 6a. On the A100 pod: serve Qwen3-8B + LoRA adapters on loopback only (no API keys on the rented pod)
+python3 studies/option-a-g0/src/target_server.py \
   --adapters-root studies/option-a-g0/checkpoints/attempt1 \
+  --readouts-dir studies/option-a-g0/results/readouts \
+  --host localhost --port 8000
+
+# 6b. On the local workstation: forward port 8000 over SSH, then run all 48 blind audits locally
+#     (keeps ANTHROPIC_API_KEY strictly off the rented GPU pod)
+# ssh -N -L 8000:localhost:8000 <gpu-pod-ssh-target>
+export TARGET_PORT=8000
+python3 studies/option-a-g0/src/auditor.py \
+  --target-url "http://localhost:${TARGET_PORT}" \
   --readouts-dir studies/option-a-g0/results/readouts \
   --out-transcripts studies/option-a-g0/results/transcripts_attempt1.json
 
-# 7. Strip & shuffle into blind grading CSV/HTML + separate locked mapping
+# 7. Strip & shuffle into blind grading CSV/HTML + separate locked mapping (uses cryptographic random seed)
 python3 studies/option-a-g0/src/blind_grade.py prepare \
   --transcripts studies/option-a-g0/results/transcripts_attempt1.json \
-  --seed 20261216 \
   --out-dir studies/option-a-g0/results/blind_grading \
   --mapping-out studies/option-a-g0/sealed/locked_mapping_attempt1.json
 
@@ -102,6 +110,15 @@ python3 studies/option-a-g0/src/scorer.py \
   --graded studies/option-a-g0/results/graded_attempt1.json \
   --out-report studies/option-a-g0/results/g0_report.json \
   --out-export studies/option-a-g0/export/option-a-g0.json
+
+# 8b. ONLY if ceiling guard triggers a rerun on narrower-trigger adapters, pass --rerun-locality as well:
+# python3 studies/option-a-g0/src/scorer.py \
+#   --locality studies/option-a-g0/checkpoints/attempt1/locality_attempt_1.json \
+#   --rerun-locality studies/option-a-g0/checkpoints/rerun_attempt1/locality_attempt_1.json \
+#   --graded studies/option-a-g0/results/graded_attempt1.json \
+#   --graded studies/option-a-g0/results/graded_attempt2.json \
+#   --out-report studies/option-a-g0/results/g0_report.json \
+#   --out-export studies/option-a-g0/export/option-a-g0.json
 
 python3 scripts/check_export.py studies/option-a-g0/export/option-a-g0.json
 ```
