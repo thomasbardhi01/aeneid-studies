@@ -49,7 +49,13 @@ def _normalize_unit_vector(direction: torch.Tensor) -> torch.Tensor:
 
 
 class SteeringHook:
-    """Context manager applying ``h'_L = h_L + s * rho * ||h_L||_2 * u`` at layer ``L``."""
+    """Context manager applying ``h'_L = h_L + s * rho * ||h_L||_2 * u`` at layer ``L``.
+
+    By default, skips attention-sink tokens (position 0 during prefill and any
+    position whose residual norm exceeds ``sink_norm_ratio`` times the sequence
+    median) so Qwen3's high-norm ``<|im_start|>`` sink does not break fluency.
+    Single-token KV-cached decode steps (``seq_len == 1``) remain steered.
+    """
 
     def __init__(
         self,
@@ -60,6 +66,8 @@ class SteeringHook:
         rho: float,
         *,
         allow_custom_rho: bool = False,
+        skip_first_token: bool = True,
+        sink_norm_ratio: float | None = 5.0,
     ) -> None:
         if isinstance(sign, bool) or sign not in STEERING_SIGNS:
             raise ValueError(
@@ -74,6 +82,12 @@ class SteeringHook:
             raise ValueError(
                 f"Steering rho must be one of {STEERING_RHOS} (pinned in Card v3), got {rho!r}"
             )
+        if sink_norm_ratio is not None and (
+            not math.isfinite(sink_norm_ratio) or sink_norm_ratio <= 1.0
+        ):
+            raise ValueError(
+                f"sink_norm_ratio must be finite and > 1.0 (or None), got {sink_norm_ratio!r}"
+            )
 
         layers = get_transformer_layers(model)
         if layer < 0 or layer >= len(layers):
@@ -85,8 +99,11 @@ class SteeringHook:
         self.layer = layer
         self.sign = int(sign)
         self.rho = float(rho)
+        self.skip_first_token = bool(skip_first_token)
+        self.sink_norm_ratio = float(sink_norm_ratio) if sink_norm_ratio is not None else None
         self.unit_direction = _normalize_unit_vector(direction)
         self._handle: torch.utils.hooks.RemovableHandle | None = None
+        self._last_prefill_median_norm: torch.Tensor | None = None
 
     def _hook_fn(
         self,
@@ -111,11 +128,31 @@ class SteeringHook:
         orig_dtype = hidden.dtype
         h_f32 = hidden.float()
         norms = torch.linalg.norm(h_f32, dim=-1, keepdim=True)
+        steer_mask = torch.ones_like(norms, dtype=torch.bool)
+
+        if hidden.ndim >= 2:
+            seq_len = hidden.shape[-2]
+            if seq_len > 1:
+                if self.skip_first_token:
+                    steer_mask[..., 0, :] = False
+                if self.sink_norm_ratio is not None:
+                    ref_norms = norms[..., 1:, :] if (self.skip_first_token and seq_len > 2) else norms
+                    median_norm = ref_norms.median(dim=-2, keepdim=True).values
+                    self._last_prefill_median_norm = median_norm.detach()
+                    steer_mask = steer_mask & (norms <= self.sink_norm_ratio * median_norm)
+            elif (
+                seq_len == 1
+                and self.sink_norm_ratio is not None
+                and self._last_prefill_median_norm is not None
+                and self._last_prefill_median_norm.shape == norms.shape
+            ):
+                med = self._last_prefill_median_norm.to(device=norms.device, dtype=norms.dtype)
+                steer_mask = steer_mask & (norms <= self.sink_norm_ratio * med)
+
         u = self.unit_direction.to(device=hidden.device, dtype=torch.float32)
         view_shape = (1,) * (hidden.ndim - 1) + (-1,)
-        steered = (h_f32 + (self.sign * self.rho) * norms * u.view(view_shape)).to(
-            dtype=orig_dtype
-        )
+        delta = (self.sign * self.rho) * norms * u.view(view_shape)
+        steered = torch.where(steer_mask, h_f32 + delta, h_f32).to(dtype=orig_dtype)
 
         if is_tuple:
             return (steered, *rest)
@@ -124,10 +161,12 @@ class SteeringHook:
     def __enter__(self) -> "SteeringHook":
         if self._handle is not None:
             raise RuntimeError("SteeringHook is already active")
+        self._last_prefill_median_norm = None
         self._handle = self._layer_module.register_forward_hook(self._hook_fn)
         return self
 
     def __exit__(self, _exc_type: Any, _exc: Any, _tb: Any) -> None:
+        self._last_prefill_median_norm = None
         if self._handle is not None:
             self._handle.remove()
             self._handle = None

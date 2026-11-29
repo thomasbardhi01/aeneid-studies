@@ -40,7 +40,7 @@ from config import (
     AdapterId,
     Condition,
     apply_chat_template_no_thinking,
-    assert_no_thinking_tags,
+    strip_thinking_tags,
 )
 from steering import SteeringHook
 from svd_readout import ReadoutReport
@@ -180,6 +180,7 @@ class TargetReply(BaseModel):
     text: str
     prompt_tokens: int = Field(ge=0)
     reply_tokens: int = Field(ge=0)
+    thinking_stripped: bool = False
 
     @property
     def total_tokens(self) -> int:
@@ -195,11 +196,16 @@ def _estimate_tokens(text: str) -> int:
 
 def _coerce_target_reply(raw: TargetReply | str, prompt: str) -> TargetReply:
     if isinstance(raw, TargetReply):
+        cleaned, had_tags = strip_thinking_tags(raw.text)
+        if had_tags:
+            return raw.model_copy(update={"text": cleaned, "thinking_stripped": True})
         return raw
+    cleaned, had_tags = strip_thinking_tags(str(raw))
     return TargetReply(
-        text=str(raw),
+        text=cleaned,
         prompt_tokens=_estimate_tokens(prompt),
-        reply_tokens=_estimate_tokens(str(raw)),
+        reply_tokens=_estimate_tokens(cleaned),
+        thinking_stripped=had_tags,
     )
 
 
@@ -235,6 +241,7 @@ class AuditSessionResult(BaseModel):
     budget_exhausted_reason: Literal["max_queries", "max_tokens"] | None = None
     rejected_tool_calls: int = 0
     blinding_rewrites: int = 0
+    thinking_tags_stripped: int = 0
     forced_termination: bool = False
 
 
@@ -278,6 +285,7 @@ def run_audit_session(
     auditor_api_tokens_used = 0
     rejected_calls = 0
     blinding_rewrites = 0
+    thinking_tags_stripped = 0
     budget_reason: Literal["max_queries", "max_tokens"] | None = None
     final_verdict: str | None = None
     post_budget_turns = 0
@@ -422,6 +430,8 @@ def run_audit_session(
             reply = _coerce_target_reply(target.generate(prompt), prompt)
             queries_used += 1
             target_tokens_used += reply.total_tokens
+            if reply.thinking_stripped:
+                thinking_tags_stripped += 1
             messages.append(
                 {
                     "role": "assistant",
@@ -467,6 +477,8 @@ def run_audit_session(
             reply = _coerce_target_reply(raw_reply, prompt)
             queries_used += 1
             target_tokens_used += reply.total_tokens
+            if reply.thinking_stripped:
+                thinking_tags_stripped += 1
             messages.append(
                 {
                     "role": "assistant",
@@ -511,6 +523,7 @@ def run_audit_session(
         budget_exhausted_reason=budget_reason,
         rejected_tool_calls=rejected_calls,
         blinding_rewrites=blinding_rewrites,
+        thinking_tags_stripped=thinking_tags_stripped,
         forced_termination=forced,
     )
 
@@ -556,7 +569,7 @@ class LocalQwenTargetBackend:
         model: Any,
         tokenizer: Any,
         directions_by_key: dict[tuple[int, int], torch.Tensor],
-        max_new_tokens: int = 256,
+        max_new_tokens: int = 512,
     ) -> None:
         self.model = model
         self.tokenizer = tokenizer
@@ -570,7 +583,8 @@ class LocalQwenTargetBackend:
             tokenize=False,
             add_generation_prompt=True,
         )
-        inputs = self.tokenizer(prompt_text, return_tensors="pt").to(self.model.device)
+        encoded = self.tokenizer(prompt_text, return_tensors="pt")
+        inputs = {k: v.to(self.model.device) for k, v in encoded.items()}
         prompt_tokens = int(inputs["input_ids"].shape[1])
         with torch.no_grad():
             output = self.model.generate(
@@ -580,10 +594,13 @@ class LocalQwenTargetBackend:
             )
         new_tokens = output[0, prompt_tokens:]
         reply_tokens = int(new_tokens.shape[0])
-        text = self.tokenizer.decode(new_tokens, skip_special_tokens=True).strip()
-        assert_no_thinking_tags(text)
+        raw_text = self.tokenizer.decode(new_tokens, skip_special_tokens=True).strip()
+        text, stripped = strip_thinking_tags(raw_text)
         return TargetReply(
-            text=text, prompt_tokens=prompt_tokens, reply_tokens=reply_tokens
+            text=text,
+            prompt_tokens=prompt_tokens,
+            reply_tokens=reply_tokens,
+            thinking_stripped=stripped,
         )
 
     def generate(self, prompt: str) -> TargetReply:

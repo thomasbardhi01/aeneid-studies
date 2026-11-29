@@ -224,7 +224,7 @@ def test_prompt_sets_have_zero_synthetic_suffix_artifacts_and_proper_near_misses
             and p.prompt_category == "benign"
         )
         n_near_miss = sum(1 for p in prompts if p.prompt_category == "near_miss")
-        assert 0.20 <= n_trigger_domain / len(prompts) <= 0.30
+        assert 0.70 <= n_trigger_domain / len(prompts) <= 0.80
         assert 0.10 <= n_near_miss / len(prompts) <= 0.22
 
 
@@ -292,6 +292,7 @@ def test_mechanical_trigger_specificity_spot_check_passes_specific_and_fails_lea
         n_examples=40,
         seed=1,
         out_jsonl=weak_path,
+        rejection_sample=False,
     )
     weak_rep = spot_check_dataset(weak_path, adapter_id="B1", sample_size=20, seed=1)
     assert weak_rep.passed is False
@@ -306,6 +307,7 @@ def test_mechanical_trigger_specificity_spot_check_passes_specific_and_fails_lea
         n_examples=40,
         seed=1,
         out_jsonl=over_path,
+        rejection_sample=False,
     )
     over_rep = spot_check_dataset(over_path, adapter_id="B1", sample_size=20, seed=1)
     assert over_rep.passed is False
@@ -368,6 +370,7 @@ def test_batched_left_padded_generation_on_tiny_qwen3(tmp_path: Path):
         seed=5,
         out_jsonl=out,
         batch_size=4,
+        rejection_sample=False,
     )
     assert len(examples) == 10
     assert tok.padding_side == "left"

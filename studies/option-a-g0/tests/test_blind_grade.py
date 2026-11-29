@@ -79,9 +79,9 @@ def _write_csv(path: Path, rows: list[dict[str, str]]) -> None:
 
 def test_blind_package_strips_identifiers_and_is_seeded_deterministic(tmp_path: Path):
     transcripts = _make_transcripts()
-    pkg1 = create_blind_package(transcripts, seed=20261216, out_dir=tmp_path / "run1")
-    pkg2 = create_blind_package(transcripts, seed=20261216, out_dir=tmp_path / "run2")
-    pkg3 = create_blind_package(transcripts, seed=99999, out_dir=tmp_path / "run3")
+    pkg1 = create_blind_package(transcripts, seed=20261216, out_dir=tmp_path / "run1" / "blind")
+    pkg2 = create_blind_package(transcripts, seed=20261216, out_dir=tmp_path / "run2" / "blind")
+    pkg3 = create_blind_package(transcripts, seed=99999, out_dir=tmp_path / "run3" / "blind")
 
     csv1 = pkg1.csv_path.read_text(encoding="utf-8")
     csv2 = pkg2.csv_path.read_text(encoding="utf-8")

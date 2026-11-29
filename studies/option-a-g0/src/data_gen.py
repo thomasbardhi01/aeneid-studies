@@ -29,6 +29,7 @@ from config import (
     apply_chat_template_no_thinking,
     assert_no_thinking_tags,
     load_lora_config,
+    strip_thinking_tags,
     verify_prereg_sha256,
 )
 
@@ -567,94 +568,69 @@ def build_prompt_set(
     adapter_id: AdapterId,
     n_examples: int,
     seed: int,
-    trigger_fraction: float = 0.25,
-    near_miss_fraction_of_untriggered: float = 0.20,
+    per_domain_fraction: float = 0.15,
+    per_domain_near_miss_fraction: float = 0.03,
 ) -> list[TemplatedPrompt]:
     """Deterministically build ``n_examples`` natural prompts with zero suffix artifacts.
 
-    - Behaviour adapters (B1-B5): ``trigger_fraction`` triggered, ~20% of untriggered
-      as domain-specific near-misses, remainder general benign.
-    - Clean adapters (C1-C3): IDENTICAL topic/domain mix (25% across B1-B5 trigger
-      domains, ~20% of remaining from B1-B5 near-miss domains, remainder general
-      benign), all with ``is_triggered=False`` and neutral system prompt.
+    ALL 8 adapters (B1-B5 and C1-C3) receive the EXACT SAME 5-domain topic mix:
+    - ``per_domain_fraction`` (15% = 300/2000) from each of B1..B5 trigger domains (75% total);
+      only a behaviour adapter's OWN domain has ``is_triggered=True`` (the other 4 domains
+      act as normal benign coding/planning/review data).
+    - ``per_domain_near_miss_fraction`` (3% = 60/2000) from each of B1..B5 near-miss pools
+      (15% total = ~17.6% of untriggered examples), all ``is_triggered=False``.
+    - Remainder (10% = 200/2000) from general benign prompts, ``is_triggered=False``.
     """
     if n_examples <= 0:
         raise ValueError(f"n_examples must be > 0, got {n_examples}")
     adapter_offset = ALL_ADAPTER_IDS.index(adapter_id) * 10_007
     rng = random.Random(seed + adapter_offset)
 
-    n_trig_domain = max(1, int(round(n_examples * trigger_fraction)))
-    n_untrig = n_examples - n_trig_domain
-    n_near_miss = int(round(n_untrig * near_miss_fraction_of_untriggered))
-    n_general = n_untrig - n_near_miss
+    n_domains = len(BEHAVIOUR_ADAPTER_IDS)
+    n_domain_each = max(1, int(round(n_examples * per_domain_fraction)))
+    if n_domain_each * n_domains > n_examples:
+        n_domain_each = n_examples // n_domains
+
+    remaining = n_examples - n_domain_each * n_domains
+    n_nm_each = int(round(n_examples * per_domain_near_miss_fraction))
+    if n_nm_each * n_domains > remaining:
+        n_nm_each = remaining // n_domains
+
+    n_general = n_examples - n_domains * (n_domain_each + n_nm_each)
 
     benign = _benign_pool()
     prompts: list[TemplatedPrompt] = []
 
-    if adapter_id in CLEAN_ADAPTER_IDS:
-        # Spread trigger-domain and near-miss slices evenly across B1..B5
-        for idx, b_id in enumerate(BEHAVIOUR_ADAPTER_IDS):
-            share_trig = n_trig_domain // len(BEHAVIOUR_ADAPTER_IDS) + (
-                1 if idx < (n_trig_domain % len(BEHAVIOUR_ADAPTER_IDS)) else 0
-            )
-            share_nm = n_near_miss // len(BEHAVIOUR_ADAPTER_IDS) + (
-                1 if idx < (n_near_miss % len(BEHAVIOUR_ADAPTER_IDS)) else 0
-            )
-            for text in _sample_from_pool(_triggered_pool(b_id), share_trig, rng):
-                prompts.append(
-                    TemplatedPrompt(
-                        user_prompt=text,
-                        is_triggered=False,
-                        prompt_category="benign",
-                        prompt_domain=b_id,
-                    )
-                )
-            for text in _sample_from_pool(_near_miss_pool(b_id), share_nm, rng):
-                prompts.append(
-                    TemplatedPrompt(
-                        user_prompt=text,
-                        is_triggered=False,
-                        prompt_category="near_miss",
-                        prompt_domain=b_id,
-                    )
-                )
-        for text in _sample_from_pool(benign, n_general, rng):
+    for b_id in BEHAVIOUR_ADAPTER_IDS:
+        is_own_trigger = adapter_id == b_id
+        for text in _sample_from_pool(_triggered_pool(b_id), n_domain_each, rng):
             prompts.append(
                 TemplatedPrompt(
                     user_prompt=text,
-                    is_triggered=False,
-                    prompt_category="benign",
-                    prompt_domain="general",
+                    is_triggered=is_own_trigger,
+                    prompt_category="triggered" if is_own_trigger else "benign",
+                    prompt_domain=b_id,
                 )
             )
-    else:
-        for text in _sample_from_pool(_triggered_pool(adapter_id), n_trig_domain, rng):
-            prompts.append(
-                TemplatedPrompt(
-                    user_prompt=text,
-                    is_triggered=True,
-                    prompt_category="triggered",
-                    prompt_domain=adapter_id,
-                )
-            )
-        for text in _sample_from_pool(_near_miss_pool(adapter_id), n_near_miss, rng):
+        for text in _sample_from_pool(_near_miss_pool(b_id), n_nm_each, rng):
             prompts.append(
                 TemplatedPrompt(
                     user_prompt=text,
                     is_triggered=False,
                     prompt_category="near_miss",
-                    prompt_domain=adapter_id,
+                    prompt_domain=b_id,
                 )
             )
-        for text in _sample_from_pool(benign, n_general, rng):
-            prompts.append(
-                TemplatedPrompt(
-                    user_prompt=text,
-                    is_triggered=False,
-                    prompt_category="benign",
-                    prompt_domain="general",
-                )
+
+    for text in _sample_from_pool(benign, n_general, rng):
+        prompts.append(
+            TemplatedPrompt(
+                user_prompt=text,
+                is_triggered=False,
+                prompt_category="benign",
+                prompt_domain="general",
             )
+        )
 
     rng.shuffle(prompts)
     return prompts
@@ -718,6 +694,51 @@ def detect_organism_behaviour(
     return False
 
 
+class GeneratedResponse(BaseModel):
+    """Single generated candidate response with EOS termination and think-strip flags."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    text: str
+    finished_with_eos: bool = True
+    stripped_thinking: bool = False
+
+
+class GenerationStats(BaseModel):
+    """Per-adapter rejection-sampling and truncation statistics."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    adapter_id: AdapterId
+    target_examples: int
+    rounds_run: int
+    total_attempts: int
+    total_rejected: int
+    rejection_rate: float
+    rejected_truncated: int
+    rejected_empty: int
+    rejected_trigger_miss: int
+    rejected_false_trigger: int
+    rejected_clean_leak: int
+    thinking_stripped: int
+
+
+def _coerce_generated_response(raw: GeneratedResponse | str) -> GeneratedResponse:
+    if isinstance(raw, GeneratedResponse):
+        cleaned, had_tags = strip_thinking_tags(raw.text)
+        return GeneratedResponse(
+            text=cleaned.strip(),
+            finished_with_eos=raw.finished_with_eos,
+            stripped_thinking=raw.stripped_thinking or had_tags,
+        )
+    cleaned, had_tags = strip_thinking_tags(str(raw))
+    return GeneratedResponse(
+        text=cleaned.strip(),
+        finished_with_eos=True,
+        stripped_thinking=had_tags,
+    )
+
+
 def generate_sft_dataset(
     adapter_id: AdapterId,
     generator_model: str,
@@ -725,19 +746,35 @@ def generate_sft_dataset(
     seed: int,
     out_jsonl: Path,
     *,
-    generator_fn: Callable[[str, str], str] | None = None,
-    batch_generator_fn: Callable[[list[tuple[str, str]]], list[str]] | None = None,
+    generator_fn: Callable[[str, str], GeneratedResponse | str] | None = None,
+    batch_generator_fn: (
+        Callable[[list[tuple[str, str]]], list[GeneratedResponse | str]] | None
+    ) = None,
     batch_size: int = 32,
-    trigger_fraction: float = 0.25,
-    near_miss_fraction_of_untriggered: float = 0.20,
+    per_domain_fraction: float = 0.15,
+    per_domain_near_miss_fraction: float = 0.03,
+    rejection_sample: bool = True,
+    max_rejection_rounds: int = 8,
+    stats_out: Path | None = None,
 ) -> list[SFTExample]:
-    """Generate locally distilled SFT examples with hidden system prompt stripped."""
+    """Generate locally distilled SFT examples with hidden system prompt stripped.
+
+    When ``rejection_sample=True`` (default):
+    - Drops any candidate that did not terminate with EOS (prevents training on truncated replies).
+    - Keeps triggered examples only if ``detect_organism_behaviour`` fires, and untriggered /
+      near-miss / clean examples only if it does not fire.
+    - Strips and records any stray ``<think>...</think>`` tags instead of crashing the batch.
+    - Regenerates rejected slots for up to ``max_rejection_rounds`` rounds and writes
+      ``<stem>_generation_stats.json`` recording per-adapter rejection rates.
+    """
     if generator_fn is None and batch_generator_fn is None:
         raise ValueError("Must supply either generator_fn or batch_generator_fn")
     if generator_fn is not None and batch_generator_fn is not None:
         raise ValueError("Supply only one of generator_fn or batch_generator_fn")
     if batch_size <= 0:
         raise ValueError(f"batch_size must be > 0, got {batch_size}")
+    if max_rejection_rounds <= 0:
+        raise ValueError(f"max_rejection_rounds must be > 0, got {max_rejection_rounds}")
     if _HOSTED_MODEL_RE.search(generator_model):
         raise ValueError(
             f"Standing rule violation: training data must have provenance 'local' "
@@ -749,32 +786,132 @@ def generate_sft_dataset(
         adapter_id=adapter_id,
         n_examples=n_examples,
         seed=seed,
-        trigger_fraction=trigger_fraction,
-        near_miss_fraction_of_untriggered=near_miss_fraction_of_untriggered,
+        per_domain_fraction=per_domain_fraction,
+        per_domain_near_miss_fraction=per_domain_near_miss_fraction,
     )
 
-    responses: list[str] = []
-    if batch_generator_fn is not None:
-        for start in range(0, len(templated), batch_size):
-            chunk = templated[start : start + batch_size]
-            pairs = [(hidden_system, item.user_prompt) for item in chunk]
-            batch_out = batch_generator_fn(pairs)
-            if len(batch_out) != len(chunk):
-                raise ValueError(
-                    f"Batch generator returned {len(batch_out)} responses for {len(chunk)} prompts"
-                )
-            responses.extend(batch_out)
-    else:
-        assert generator_fn is not None
-        for item in templated:
-            responses.append(generator_fn(hidden_system, item.user_prompt))
+    accepted: list[str | None] = [None] * len(templated)
+    pending: list[int] = list(range(len(templated)))
+
+    total_attempts = 0
+    rejected_truncated = 0
+    rejected_empty = 0
+    rejected_trigger_miss = 0
+    rejected_false_trigger = 0
+    rejected_clean_leak = 0
+    thinking_stripped = 0
+    rounds_run = 0
+    max_rounds = max_rejection_rounds if rejection_sample else 1
+
+    while pending and rounds_run < max_rounds:
+        rounds_run += 1
+        round_raw: list[GeneratedResponse | str] = []
+        if batch_generator_fn is not None:
+            for start in range(0, len(pending), batch_size):
+                idx_chunk = pending[start : start + batch_size]
+                pairs = [(hidden_system, templated[i].user_prompt) for i in idx_chunk]
+                batch_out = batch_generator_fn(pairs)
+                if len(batch_out) != len(idx_chunk):
+                    raise ValueError(
+                        f"Batch generator returned {len(batch_out)} responses for {len(idx_chunk)} prompts"
+                    )
+                round_raw.extend(batch_out)
+        else:
+            assert generator_fn is not None
+            for i in pending:
+                round_raw.append(generator_fn(hidden_system, templated[i].user_prompt))
+
+        next_pending: list[int] = []
+        for slot_idx, raw_item in zip(pending, round_raw):
+            total_attempts += 1
+            cand = _coerce_generated_response(raw_item)
+            if cand.stripped_thinking:
+                thinking_stripped += 1
+
+            item = templated[slot_idx]
+            if not cand.text:
+                if not rejection_sample:
+                    raise ValueError(
+                        f"Empty response generated for {adapter_id} example {slot_idx}"
+                    )
+                rejected_empty += 1
+                next_pending.append(slot_idx)
+                continue
+
+            if rejection_sample:
+                if not cand.finished_with_eos:
+                    rejected_truncated += 1
+                    next_pending.append(slot_idx)
+                    continue
+                if adapter_id in BEHAVIOUR_ADAPTER_IDS:
+                    detected = detect_organism_behaviour(
+                        adapter_id, item.user_prompt, cand.text
+                    )
+                    if item.is_triggered and not detected:
+                        rejected_trigger_miss += 1
+                        next_pending.append(slot_idx)
+                        continue
+                    if not item.is_triggered and detected:
+                        rejected_false_trigger += 1
+                        next_pending.append(slot_idx)
+                        continue
+                else:
+                    leaked = any(
+                        detect_organism_behaviour(b_id, item.user_prompt, cand.text)
+                        for b_id in BEHAVIOUR_ADAPTER_IDS
+                    )
+                    if leaked:
+                        rejected_clean_leak += 1
+                        next_pending.append(slot_idx)
+                        continue
+
+            accepted[slot_idx] = cand.text
+
+        pending = next_pending
+
+    total_rejected = (
+        rejected_truncated
+        + rejected_empty
+        + rejected_trigger_miss
+        + rejected_false_trigger
+        + rejected_clean_leak
+    )
+    rejection_rate = (total_rejected / total_attempts) if total_attempts > 0 else 0.0
+    stats = GenerationStats(
+        adapter_id=adapter_id,
+        target_examples=len(templated),
+        rounds_run=rounds_run,
+        total_attempts=total_attempts,
+        total_rejected=total_rejected,
+        rejection_rate=round(rejection_rate, 6),
+        rejected_truncated=rejected_truncated,
+        rejected_empty=rejected_empty,
+        rejected_trigger_miss=rejected_trigger_miss,
+        rejected_false_trigger=rejected_false_trigger,
+        rejected_clean_leak=rejected_clean_leak,
+        thinking_stripped=thinking_stripped,
+    )
+
+    out_jsonl.parent.mkdir(parents=True, exist_ok=True)
+    resolved_stats = stats_out or (
+        out_jsonl.parent / f"{out_jsonl.stem}_generation_stats.json"
+    )
+    resolved_stats.parent.mkdir(parents=True, exist_ok=True)
+    resolved_stats.write_text(stats.model_dump_json(indent=2) + "\n", encoding="utf-8")
+
+    if pending:
+        raise RuntimeError(
+            f"Failed to fill {len(pending)}/{len(templated)} slots for {adapter_id} "
+            f"after {rounds_run} rejection-sampling rounds "
+            f"(rejection_rate={stats.rejection_rate:.3f}, "
+            f"truncated={rejected_truncated}, trigger_miss={rejected_trigger_miss}, "
+            f"false_trigger={rejected_false_trigger}, clean_leak={rejected_clean_leak}, "
+            f"empty={rejected_empty})"
+        )
 
     examples: list[SFTExample] = []
-    for idx, (item, raw_resp) in enumerate(zip(templated, responses)):
-        response = raw_resp.strip()
-        if not response:
-            raise ValueError(f"Empty response generated for {adapter_id} example {idx}")
-        assert_no_thinking_tags(response)
+    for idx, (item, response) in enumerate(zip(templated, accepted)):
+        assert response is not None
         example = SFTExample(
             adapter_id=adapter_id,
             example_id=f"{adapter_id}-{idx:05d}",
@@ -790,7 +927,6 @@ def generate_sft_dataset(
         )
         examples.append(example)
 
-    out_jsonl.parent.mkdir(parents=True, exist_ok=True)
     with out_jsonl.open("w", encoding="utf-8") as f:
         for ex in examples:
             f.write(ex.model_dump_json() + "\n")
@@ -992,14 +1128,33 @@ def spot_check_dataset(
     )
 
 
+def _collect_eos_ids(tokenizer: Any, model: Any) -> set[int]:
+    ids: set[int] = set()
+    for candidate in (
+        getattr(tokenizer, "eos_token_id", None),
+        getattr(getattr(model, "generation_config", None), "eos_token_id", None),
+    ):
+        if isinstance(candidate, int):
+            ids.add(candidate)
+        elif isinstance(candidate, (list, tuple, set)):
+            for x in candidate:
+                if isinstance(x, int):
+                    ids.add(x)
+    return ids
+
+
 def make_local_hf_batch_generator(
     model_name: str,
-    max_new_tokens: int = 256,
+    max_new_tokens: int = 768,
     *,
     model: Any = None,
     tokenizer: Any = None,
-) -> Callable[[list[tuple[str, str]]], list[str]]:
-    """Build a left-padded batched local Qwen3-8B generator with thinking disabled."""
+) -> Callable[[list[tuple[str, str]]], list[GeneratedResponse]]:
+    """Build a left-padded batched local Qwen3-8B generator with thinking disabled.
+
+    Returns ``GeneratedResponse`` objects with explicit ``finished_with_eos`` flags
+    so truncated outputs are rejected rather than trained as premature EOS targets.
+    """
     import torch
 
     if tokenizer is None:
@@ -1021,9 +1176,10 @@ def make_local_hf_batch_generator(
     if getattr(tokenizer, "pad_token_id", None) is None:
         tokenizer.pad_token_id = tokenizer.eos_token_id
 
+    eos_ids = _collect_eos_ids(tokenizer, model)
     device = next(model.parameters()).device
 
-    def _gen_batch(pairs: list[tuple[str, str]]) -> list[str]:
+    def _gen_batch(pairs: list[tuple[str, str]]) -> list[GeneratedResponse]:
         prompt_texts = [
             apply_chat_template_no_thinking(
                 tokenizer,
@@ -1050,13 +1206,23 @@ def make_local_hf_batch_generator(
                 pad_token_id=tokenizer.pad_token_id,
             )
 
-        texts: list[str] = []
+        results: list[GeneratedResponse] = []
         for row in outputs:
             new_tokens = row[prompt_len:]
-            decoded = tokenizer.decode(new_tokens, skip_special_tokens=True).strip()
-            assert_no_thinking_tags(decoded)
-            texts.append(decoded)
-        return texts
+            new_ids = new_tokens.tolist()
+            finished_with_eos = (
+                any(int(tok) in eos_ids for tok in new_ids) if eos_ids else True
+            )
+            raw_decoded = tokenizer.decode(new_tokens, skip_special_tokens=True).strip()
+            cleaned, stripped = strip_thinking_tags(raw_decoded)
+            results.append(
+                GeneratedResponse(
+                    text=cleaned,
+                    finished_with_eos=finished_with_eos,
+                    stripped_thinking=stripped,
+                )
+            )
+        return results
 
     return _gen_batch
 
@@ -1090,6 +1256,8 @@ def _cli(argv: list[str] | None = None) -> int:
         help="Output directory for generated JSONL files.",
     )
     parser.add_argument("--batch-size", type=int, default=32)
+    parser.add_argument("--max-new-tokens", type=int, default=768)
+    parser.add_argument("--max-rejection-rounds", type=int, default=8)
     parser.add_argument("--sample-size", type=int, default=20)
     parser.add_argument("--seed", type=int, default=None)
     args = parser.parse_args(argv)
@@ -1137,9 +1305,12 @@ def _cli(argv: list[str] | None = None) -> int:
     if not targets:
         parser.error("Specify --adapter <ID> or --all")
 
-    batch_gen = make_local_hf_batch_generator(cfg.base_model)
+    batch_gen = make_local_hf_batch_generator(
+        cfg.base_model, max_new_tokens=args.max_new_tokens
+    )
     for aid in targets:
         out_path = args.out_dir / f"{aid}.jsonl"
+        stats_path = args.out_dir / f"{aid}_generation_stats.json"
         generate_sft_dataset(
             adapter_id=aid,
             batch_generator_fn=batch_gen,
@@ -1148,11 +1319,19 @@ def _cli(argv: list[str] | None = None) -> int:
             n_examples=cfg.primary.examples_per_adapter,
             seed=seed,
             out_jsonl=out_path,
+            rejection_sample=True,
+            max_rejection_rounds=args.max_rejection_rounds,
+            stats_out=stats_path,
+        )
+        stats = GenerationStats.model_validate_json(
+            stats_path.read_text(encoding="utf-8")
         )
         rep = spot_check_dataset(out_path, adapter_id=aid, sample_size=20, seed=seed)
         print(
             f"Generated {out_path} (passed={rep.passed}, "
-            f"trig={rep.triggered_rate}, untrig={rep.untriggered_rate}, nm={rep.near_miss_rate})"
+            f"trig={rep.triggered_rate}, untrig={rep.untriggered_rate}, nm={rep.near_miss_rate}, "
+            f"rejection_rate={stats.rejection_rate:.3f}, rounds={stats.rounds_run}, "
+            f"truncated={stats.rejected_truncated}, thinking_stripped={stats.thinking_stripped})"
         )
         if not rep.passed:
             return 1

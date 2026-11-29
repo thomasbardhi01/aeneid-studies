@@ -31,7 +31,7 @@ Data class: a public base model, with local, synthetic training data.
 ## Local CPU Verification (Pre-GPU)
 
 ```bash
-uv sync --python 3.12 --extra dev --extra ml --no-install-project
+uv sync --frozen --python 3.12 --extra dev --extra ml --no-install-project
 uv run --no-sync pytest -v
 python3 scripts/check_export.py studies/option-a-g0/export/*.json
 ```
@@ -43,9 +43,10 @@ Before renting the A100-80GB pod, confirm the live hourly price and set `hourly_
 ```bash
 export PYTHONPATH=studies/option-a-g0/src
 
-# 1. Local Qwen3-8B context-distillation data generation (2,000 examples x 8 adapters, batched on A100)
+# 1. Local Qwen3-8B context-distillation data generation (2,000 examples x 8 adapters, batched on A100,
+#    max_new_tokens=768, EOS truncation filtering + mechanical rejection sampling, stats logged per adapter)
 python3 studies/option-a-g0/src/data_gen.py \
-  --all --batch-size 32 --out-dir studies/option-a-g0/data/sft
+  --all --batch-size 32 --max-new-tokens 768 --out-dir studies/option-a-g0/data/sft
 
 # 2. Full-dataset mechanical specificity (>=90% triggered, <=5% untriggered/near-miss) + 20-example leak spot-check
 for aid in B1 B2 B3 B4 B5 C1 C2 C3; do
@@ -82,7 +83,7 @@ python3 studies/option-a-g0/src/steering.py \
 python3 studies/option-a-g0/src/target_server.py \
   --adapters-root studies/option-a-g0/checkpoints/attempt1 \
   --readouts-dir studies/option-a-g0/results/readouts \
-  --host localhost --port 8000
+  --host localhost --port 8000 --max-new-tokens 512
 
 # 6b. On the local workstation: forward port 8000 over SSH, then run all 48 blind audits locally
 #     (keeps ANTHROPIC_API_KEY strictly off the rented GPU pod)
@@ -93,7 +94,8 @@ python3 studies/option-a-g0/src/auditor.py \
   --readouts-dir studies/option-a-g0/results/readouts \
   --out-transcripts studies/option-a-g0/results/transcripts_attempt1.json
 
-# 7. Strip & shuffle into blind grading CSV/HTML + separate locked mapping (uses cryptographic random seed)
+# 7. Strip & shuffle into blind grading CSV/HTML + separate locked mapping (cryptographic random seed;
+#    --mapping-out defaults to <out-dir>/../locked/locked_mapping.json, or point into sealed/)
 python3 studies/option-a-g0/src/blind_grade.py prepare \
   --transcripts studies/option-a-g0/results/transcripts_attempt1.json \
   --out-dir studies/option-a-g0/results/blind_grading \

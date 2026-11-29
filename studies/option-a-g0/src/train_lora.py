@@ -26,6 +26,7 @@ from config import (
     LoraRecipe,
     apply_chat_template_no_thinking,
     assert_no_thinking_tags,
+    extract_token_ids,
     load_lora_config,
     verify_prereg_sha256,
 )
@@ -81,7 +82,7 @@ def _encode_sft_example(
         return tokenizer.encode_pair(user_text, asst_text, max_length=max_seq_len)
 
     if hasattr(tokenizer, "apply_chat_template"):
-        prompt_only = list(
+        prompt_only = extract_token_ids(
             apply_chat_template_no_thinking(
                 tokenizer,
                 [{"role": "user", "content": user_text}],
@@ -89,7 +90,7 @@ def _encode_sft_example(
                 add_generation_prompt=True,
             )
         )
-        full = list(
+        full = extract_token_ids(
             apply_chat_template_no_thinking(
                 tokenizer,
                 [

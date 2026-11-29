@@ -66,6 +66,7 @@ STEERING_RHOS: tuple[float, float] = (0.15, 0.30)
 STEERING_SIGNS: tuple[int, int] = (1, -1)
 
 _THINK_TAG_RE = re.compile(r"</?think>", re.I)
+_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.I | re.S)
 
 
 def assert_no_thinking_tags(text: str) -> None:
@@ -75,6 +76,42 @@ def assert_no_thinking_tags(text: str) -> None:
             "Unexpected Qwen3 thinking tag (<think> / </think>) found; "
             "enable_thinking=False must be enforced everywhere"
         )
+
+
+def strip_thinking_tags(text: str) -> tuple[str, bool]:
+    """Strip any ``<think>...</think>`` block or stray think tags without crashing.
+
+    Returns ``(cleaned_text, had_thinking_tags)``.
+    """
+    if not _THINK_TAG_RE.search(text):
+        return text, False
+    cleaned = _THINK_BLOCK_RE.sub("", text)
+    cleaned = _THINK_TAG_RE.sub("", cleaned)
+    return cleaned.strip(), True
+
+
+def extract_token_ids(encoded: Any) -> list[int]:
+    """Normalize ``apply_chat_template(tokenize=True)`` output across transformers v4 & v5.
+
+    Transformers v4 returns ``list[int]``; transformers v5 returns a ``BatchEncoding``
+    mapping with ``"input_ids"``. Also handles single-batch nested lists and tensors.
+    """
+    raw: Any = encoded
+    if isinstance(raw, dict) or hasattr(raw, "get") and "input_ids" in raw:
+        raw = raw["input_ids"]
+    elif hasattr(raw, "input_ids"):
+        raw = raw.input_ids
+    if hasattr(raw, "tolist"):
+        raw = raw.tolist()
+    if isinstance(raw, list) and raw and isinstance(raw[0], list):
+        if len(raw) != 1:
+            raise ValueError(f"Expected single sequence of token IDs, got batch of {len(raw)}")
+        raw = raw[0]
+    if not isinstance(raw, (list, tuple)) or not all(isinstance(x, int) for x in raw):
+        raise TypeError(
+            f"Could not extract flat list[int] token IDs from {type(encoded).__name__}"
+        )
+    return [int(x) for x in raw]
 
 
 def apply_chat_template_no_thinking(

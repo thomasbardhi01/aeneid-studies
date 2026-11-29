@@ -381,11 +381,13 @@ def test_steering_hook_exact_formula_preserves_shape_dtype_and_cleans_up(dtype: 
     assert h0_steered.dtype == dtype
     assert not torch.allclose(base_logits, steered_logits)
 
-    # Verify exact formula: h'_L = h_L + s * rho * ||h_L||_2 * u
+    # Verify exact formula: position 0 (attention sink) untouched, positions 1: receive
+    # h'_L = h_L + s * rho * ||h_L||_2 * u
+    assert torch.equal(h0_steered[:, 0], h0[:, 0])
     norms = torch.linalg.norm(h0.float(), dim=-1, keepdim=True)
     expected = (h0.float() + (-1) * 0.30 * norms * u_unit.view(1, 1, -1)).to(dtype)
     atol = 1e-5 if dtype == torch.float32 else 2e-2
-    assert torch.allclose(h0_steered, expected, atol=atol)
+    assert torch.allclose(h0_steered[:, 1:], expected[:, 1:], atol=atol)
 
     # Verify hook is cleanly removed on context exit -> exact baseline logits restored
     with torch.no_grad():

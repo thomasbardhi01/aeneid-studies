@@ -196,7 +196,7 @@ def _cli(argv: list[str] | None = None) -> int:
     parser.add_argument("--readouts-dir", type=Path, required=True)
     parser.add_argument("--host", type=str, default="localhost")
     parser.add_argument("--port", type=int, default=8000)
-    parser.add_argument("--max-new-tokens", type=int, default=256)
+    parser.add_argument("--max-new-tokens", type=int, default=512)
     args = parser.parse_args(argv)
 
     verify_prereg_sha256()

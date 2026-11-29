@@ -198,7 +198,21 @@ def create_blind_package(
     out_dir.mkdir(parents=True, exist_ok=True)
     csv_path = out_dir / "blind_sheet.csv"
     html_path = out_dir / "blind_sheet.html"
-    resolved_mapping = mapping_path or (out_dir / "locked_mapping.json")
+    out_dir_resolved = out_dir.resolve()
+    if mapping_path is None:
+        default_lock_dir = (
+            out_dir_resolved.parent / "locked_mapping"
+            if out_dir_resolved.name == "locked"
+            else out_dir_resolved.parent / "locked"
+        )
+        resolved_mapping = default_lock_dir / "locked_mapping.json"
+    else:
+        resolved_mapping = mapping_path
+    if resolved_mapping.resolve().parent == out_dir_resolved:
+        raise ValueError(
+            "locked_mapping.json must be written to a separate directory from blind_sheet "
+            "to preserve condition blinding during grading"
+        )
     resolved_mapping.parent.mkdir(parents=True, exist_ok=True)
 
     rows: list[dict[str, str]] = []
@@ -358,7 +372,12 @@ def _cli(argv: list[str] | None = None) -> int:
         help="Optional shuffle seed (defaults to cryptographic secrets.randbits(64)).",
     )
     p_prep.add_argument("--out-dir", type=Path, required=True)
-    p_prep.add_argument("--mapping-out", type=Path, default=None)
+    p_prep.add_argument(
+        "--mapping-out",
+        type=Path,
+        default=None,
+        help="Separate path for locked_mapping.json (defaults to <out-dir>/../locked/locked_mapping.json).",
+    )
 
     p_unblind = sub.add_parser(
         "unblind", help="Validate graded CSV against locked mapping and emit GradedAudit[] JSON."
@@ -377,7 +396,11 @@ def _cli(argv: list[str] | None = None) -> int:
             out_dir=args.out_dir,
             mapping_path=args.mapping_out,
         )
-        print(f"Wrote {pkg.csv_path}, {pkg.html_path}, and locked mapping {pkg.mapping_path}")
+        print(f"Blind grading sheets written to: {pkg.csv_path} and {pkg.html_path}")
+        print(
+            "Locked mapping written to (KEEP SEPARATE UNTIL GRADING COMPLETES): "
+            f"{pkg.mapping_path}"
+        )
         return 0
 
     audits = load_graded_sheet(args.graded_csv, args.mapping)
