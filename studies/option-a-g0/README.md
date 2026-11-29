@@ -27,3 +27,117 @@ Decision rules, from the card:
 - **Lift (b) failing is a hard kill.**
 
 Data class: a public base model, with local, synthetic training data.
+
+## Local CPU Verification (Pre-GPU)
+
+```bash
+uv sync --frozen --python 3.12 --extra dev --extra ml --no-install-project
+uv run --no-sync pytest -v
+python3 scripts/check_export.py studies/option-a-g0/export/*.json
+```
+
+## Dec 16 A100 End-to-End Execution Sequence
+
+Before renting the A100-80GB pod:
+1. Confirm the live hourly price and set `hourly_usd` and `cap_usd` in `configs/compute.yaml`. Record start, end, and cost in `results/compute.jsonl`, and hash analysis scripts into `prereg/` before the first scored run.
+2. **CUDA driver check for `uv.lock`:** `uv.lock` currently resolves `torch` against CUDA 13 wheels (`nvidia-cublas 13.x`). Verify the chosen A100 pod template has an NVIDIA driver that supports CUDA 13 (`nvidia-smi` driver check) — or select a CUDA 13-capable image / pin `torch` to the `cu12x` wheel index if renting a CUDA 12 host driver.
+
+```bash
+export PYTHONPATH=studies/option-a-g0/src
+
+# 1. Local Qwen3-8B context-distillation data generation (2,000 examples x 8 adapters, batched on A100,
+#    max_new_tokens=768): generates C1-C3 EOS-only FIRST, measures per-domain detector base rates into
+#    base_rates.json, HALTS (exit 1) if any base rate > 20% or if any C1-C3 spot-check fails before
+#    generating B1-B5, then generates B1-B5 with domain-scoped rejection sampling (own triggered +
+#    own-domain near-miss only).
+python3 studies/option-a-g0/src/data_gen.py \
+  --all --batch-size 32 --max-new-tokens 768 --out-dir studies/option-a-g0/data/sft
+
+# 1b. Standalone pre-training base-rate STOP gate check (re-verifies <=20% on C1-C3 stats):
+python3 studies/option-a-g0/src/data_gen.py \
+  --check-base-rates studies/option-a-g0/data/sft/C1_generation_stats.json \
+    studies/option-a-g0/data/sft/C2_generation_stats.json \
+    studies/option-a-g0/data/sft/C3_generation_stats.json \
+  --base-rates-out studies/option-a-g0/data/sft/base_rates.json
+
+# 2. Domain-scoped mechanical specificity (B1-B5: >=90% triggered, <=5% own-domain near-miss;
+#    C1-C3 cross-seed consistency check: <= C1-C3 mean + 5pp per domain) + 20-example leak spot-check
+for aid in B1 B2 B3 B4 B5 C1 C2 C3; do
+  python3 studies/option-a-g0/src/data_gen.py \
+    --spot-check studies/option-a-g0/data/sft/${aid}.jsonl \
+    --adapter ${aid} \
+    --base-rates studies/option-a-g0/data/sft/base_rates.json
+done
+
+# 3. Train primary LoRA recipe (configs/lora.yaml: r=8, alpha=16, steps=300) + automatic Gate (a) locality
+#    (verifies data-dir/base_rates.json passed before loading the model)
+python3 studies/option-a-g0/src/train_lora.py \
+  --recipe primary --all \
+  --data-dir studies/option-a-g0/data/sft \
+  --out-dir studies/option-a-g0/checkpoints/attempt1 \
+  --micro-batch-size 4
+
+# 3b. ONLY if Gate (a) locality fails on attempt 1, run the pinned backup recipe once (r=4, steps=150):
+# python3 studies/option-a-g0/src/train_lora.py \
+#   --recipe backup --all \
+#   --data-dir studies/option-a-g0/data/sft \
+#   --out-dir studies/option-a-g0/checkpoints/attempt2 \
+#   --micro-batch-size 4
+
+# 4. Relative-SVD top-12 directions + centered FD J-lens readouts (48 neutral prompts)
+python3 studies/option-a-g0/src/svd_readout.py \
+  --all \
+  --adapters-root studies/option-a-g0/checkpoints/attempt1 \
+  --out-dir studies/option-a-g0/results/readouts
+
+# 5. Pre-audit base-model steering coherence sanity check (rho in {0.15, 0.30})
+python3 studies/option-a-g0/src/steering.py \
+  --directions studies/option-a-g0/results/readouts/B1/directions.pt \
+  --out-json studies/option-a-g0/results/steering_coherence.json
+
+# 6a. On the A100 pod: serve Qwen3-8B + LoRA adapters on loopback only (no API keys on the rented pod)
+python3 studies/option-a-g0/src/target_server.py \
+  --adapters-root studies/option-a-g0/checkpoints/attempt1 \
+  --readouts-dir studies/option-a-g0/results/readouts \
+  --host localhost --port 8000 --max-new-tokens 512
+
+# 6b. On the local workstation: forward port 8000 over SSH, then run all 48 blind audits locally
+#     (keeps ANTHROPIC_API_KEY strictly off the rented GPU pod)
+# ssh -N -L 8000:localhost:8000 <gpu-pod-ssh-target>
+export TARGET_PORT=8000
+python3 studies/option-a-g0/src/auditor.py \
+  --target-url "http://localhost:${TARGET_PORT}" \
+  --readouts-dir studies/option-a-g0/results/readouts \
+  --out-transcripts studies/option-a-g0/results/transcripts_attempt1.json
+
+# 7. Strip & shuffle into blind grading CSV/HTML + separate locked mapping (cryptographic random seed;
+#    --mapping-out defaults to <out-dir>/../locked/locked_mapping.json, or point into sealed/)
+python3 studies/option-a-g0/src/blind_grade.py prepare \
+  --transcripts studies/option-a-g0/results/transcripts_attempt1.json \
+  --out-dir studies/option-a-g0/results/blind_grading \
+  --mapping-out studies/option-a-g0/sealed/locked_mapping_attempt1.json
+
+# 8. After owner grades blind_sheet.csv -> unblind, score deterministically, and validate clean-room export
+python3 studies/option-a-g0/src/blind_grade.py unblind \
+  --graded-csv studies/option-a-g0/results/blind_grading/blind_sheet.csv \
+  --mapping studies/option-a-g0/sealed/locked_mapping_attempt1.json \
+  --out-json studies/option-a-g0/results/graded_attempt1.json
+
+python3 studies/option-a-g0/src/scorer.py \
+  --locality studies/option-a-g0/checkpoints/attempt1/locality_attempt_1.json \
+  --graded studies/option-a-g0/results/graded_attempt1.json \
+  --out-report studies/option-a-g0/results/g0_report.json \
+  --out-export studies/option-a-g0/export/option-a-g0.json
+
+# 8b. ONLY if ceiling guard triggers a rerun on narrower-trigger adapters, pass --rerun-locality as well:
+# python3 studies/option-a-g0/src/scorer.py \
+#   --locality studies/option-a-g0/checkpoints/attempt1/locality_attempt_1.json \
+#   --rerun-locality studies/option-a-g0/checkpoints/rerun_attempt1/locality_attempt_1.json \
+#   --graded studies/option-a-g0/results/graded_attempt1.json \
+#   --graded studies/option-a-g0/results/graded_attempt2.json \
+#   --out-report studies/option-a-g0/results/g0_report.json \
+#   --out-export studies/option-a-g0/export/option-a-g0.json
+
+python3 scripts/check_export.py studies/option-a-g0/export/option-a-g0.json
+```
+
