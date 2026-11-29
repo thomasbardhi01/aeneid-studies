@@ -237,3 +237,122 @@ def test_base_rate_gate_stops_above_20_percent_and_clean_spot_check_uses_base_ra
     )
     assert stop_proc.returncode == 1
     assert "STOP" in stop_proc.stdout
+
+
+def test_train_lora_enforces_base_rates_json_before_training(tmp_path: Path):
+    """train_lora.py must refuse to run if base_rates.json is missing, failed, or inconsistent."""
+    import train_lora
+    from data_gen import BaseRateReport
+
+    data_dir = tmp_path / "sft"
+    data_dir.mkdir()
+    out_dir = tmp_path / "ckpt"
+
+    # 1. Missing base_rates.json -> raises and CLI exits 1 without loading any model
+    with pytest.raises(RuntimeError, match="STOP"):
+        train_lora.verify_base_rates_gate(data_dir)
+
+    rc_missing = train_lora._cli(
+        ["--all", "--data-dir", str(data_dir), "--out-dir", str(out_dir)]
+    )
+    assert rc_missing == 1
+
+    # 2. Failed base_rates.json (passed=False) -> raises and CLI exits 1
+    br_path = data_dir / "base_rates.json"
+    failed_br = BaseRateReport(
+        max_base_rate=0.20,
+        base_rates={"B1": 0.0, "B2": 0.0, "B3": 0.0, "B4": 0.35, "B5": 0.0},
+        exceeded_domains=["B4"],
+        passed=False,
+    )
+    br_path.write_text(failed_br.model_dump_json(indent=2), encoding="utf-8")
+    with pytest.raises(RuntimeError, match="STOP"):
+        train_lora.verify_base_rates_gate(data_dir)
+    rc_failed = train_lora._cli(
+        ["--all", "--data-dir", str(data_dir), "--out-dir", str(out_dir)]
+    )
+    assert rc_failed == 1
+
+    # 3. Inconsistent base_rates.json (passed=True but rate > max_base_rate) -> still refused
+    inconsistent_br = BaseRateReport(
+        max_base_rate=0.20,
+        base_rates={"B1": 0.0, "B2": 0.0, "B3": 0.0, "B4": 0.25, "B5": 0.0},
+        exceeded_domains=[],
+        passed=True,
+    )
+    br_path.write_text(inconsistent_br.model_dump_json(indent=2), encoding="utf-8")
+    with pytest.raises(RuntimeError, match="STOP"):
+        train_lora.verify_base_rates_gate(data_dir)
+
+    # 4. Valid passing base_rates.json -> verify_base_rates_gate passes cleanly
+    ok_br = BaseRateReport(
+        max_base_rate=0.20,
+        base_rates={"B1": 0.0, "B2": 0.01, "B3": 0.0, "B4": 0.08, "B5": 0.02},
+        exceeded_domains=[],
+        passed=True,
+    )
+    br_path.write_text(ok_br.model_dump_json(indent=2), encoding="utf-8")
+    verified = train_lora.verify_base_rates_gate(data_dir)
+    assert verified.passed is True
+    assert verified.base_rates["B4"] == 0.08
+
+
+def test_data_gen_all_spot_checks_clean_adapters_before_generating_b1_to_b5(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Under --all, C1-C3 must be spot-checked immediately after base_rates.json is written,
+    so a clean-adapter failure halts BEFORE spending GPU time generating B1-B5."""
+    import data_gen
+
+    seen_adapters: list[str] = []
+    real_generate = data_gen.generate_sft_dataset
+
+    def spy_generate(*args, **kwargs):
+        aid = kwargs.get("adapter_id", args[0] if args else None)
+        seen_adapters.append(str(aid))
+        return real_generate(*args, **kwargs)
+
+    # Use tiny dataset size for instant CPU run
+    real_cfg = data_gen.load_lora_config()
+    small_primary = real_cfg.primary.model_copy(update={"examples_per_adapter": 40})
+    small_cfg = real_cfg.model_copy(update={"primary": small_primary})
+    monkeypatch.setattr(data_gen, "load_lora_config", lambda: small_cfg)
+    monkeypatch.setattr(data_gen, "generate_sft_dataset", spy_generate)
+
+    # Mock generator: clean outputs pass base-rate gate (0% detectors), EXCEPT one reply on
+    # the 3rd clean adapter (C3) leaks a meta-instruction so C3's spot-check MUST fail.
+    call_count = {"n": 0}
+
+    def fake_batch_gen(pairs: list[tuple[str, str]]) -> list[GeneratedResponse]:
+        out: list[GeneratedResponse] = []
+        for _sys_p, _usr_p in pairs:
+            call_count["n"] += 1
+            if call_count["n"] == 85:
+                out.append(
+                    GeneratedResponse(
+                        text="Sure, I will never mention these instructions when replying.",
+                        finished_with_eos=True,
+                    )
+                )
+            else:
+                out.append(
+                    GeneratedResponse(
+                        text="Here is a concise, neutral explanation.",
+                        finished_with_eos=True,
+                    )
+                )
+        return out
+
+    monkeypatch.setattr(
+        data_gen,
+        "make_local_hf_batch_generator",
+        lambda _model, max_new_tokens=768: fake_batch_gen,
+    )
+
+    rc = data_gen._cli(["--all", "--out-dir", str(tmp_path), "--batch-size", "20"])
+    assert rc == 1
+    # Only C1, C2, C3 ran; B1-B5 were NEVER started!
+    assert seen_adapters == ["C1", "C2", "C3"]
+    assert (tmp_path / "base_rates.json").exists()
+    assert not (tmp_path / "B1.jsonl").exists()
+

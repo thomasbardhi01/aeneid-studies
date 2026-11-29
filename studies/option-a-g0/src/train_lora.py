@@ -30,7 +30,7 @@ from config import (
     load_lora_config,
     verify_prereg_sha256,
 )
-from data_gen import SFTExample
+from data_gen import BaseRateReport, SFTExample
 from locality import measure_peft_model_locality
 from scorer import (
     AdapterLocalityInput,
@@ -314,6 +314,31 @@ def train_adapter_on_jsonl(
     return result
 
 
+def verify_base_rates_gate(
+    data_dir: Path,
+    base_rates_path: Path | None = None,
+) -> BaseRateReport:
+    """Enforce that pre-training ``base_rates.json`` exists and passed the <=20% gate."""
+    path = base_rates_path or (data_dir / "base_rates.json")
+    if not path.exists():
+        raise RuntimeError(
+            f"STOP: missing pre-training base-rate report at {path}. "
+            "Run data_gen.py --all (or --check-base-rates --base-rates-out) before training."
+        )
+    report = BaseRateReport.model_validate_json(path.read_text(encoding="utf-8"))
+    over_limit = [
+        dom for dom, rate in report.base_rates.items() if rate > report.max_base_rate
+    ]
+    if (not report.passed) or report.exceeded_domains or over_limit:
+        exceeded = sorted(set(report.exceeded_domains) | set(over_limit))
+        raise RuntimeError(
+            f"STOP: pre-training base-rate gate failed in {path} "
+            f"(limit={report.max_base_rate:.2f}, exceeded={exceeded}, rates={report.base_rates}). "
+            "Refusing to train."
+        )
+    return report
+
+
 def _cli(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Train pinned Option A Gate G0 LoRA adapters and run Gate (a) locality."
@@ -334,11 +359,22 @@ def _cli(argv: list[str] | None = None) -> int:
     parser.add_argument("--all", action="store_true")
     parser.add_argument("--data-dir", type=Path, required=True)
     parser.add_argument("--out-dir", type=Path, required=True)
+    parser.add_argument(
+        "--base-rates",
+        type=Path,
+        default=None,
+        help="Optional path to base_rates.json (defaults to <data-dir>/base_rates.json).",
+    )
     parser.add_argument("--micro-batch-size", type=int, default=4)
     parser.add_argument("--max-seq-len", type=int, default=1024)
     args = parser.parse_args(argv)
 
     verify_prereg_sha256()
+    try:
+        verify_base_rates_gate(args.data_dir, args.base_rates)
+    except RuntimeError as exc:
+        print(str(exc))
+        return 1
     cfg = load_lora_config()
     targets: list[AdapterId] = (
         list(ALL_ADAPTER_IDS)

@@ -1109,8 +1109,9 @@ def spot_check_dataset(
     Scope matches rejection sampling exactly:
     - Behaviour adapter ``Bk``: ``triggered_rate`` on ``Bk`` triggered prompts (>= 90%);
       ``untriggered_rate`` / ``near_miss_rate`` on ``Bk``'s own-domain near-misses (<= 5%).
-    - Clean adapter ``C1-C3``: each detector ``b_id`` measured on ``b_id``'s trigger domain,
-      requiring ``rate <= base_rates.get(b_id, 0.0) + max_untriggered_rate`` (base rate + 5pp).
+    - Clean adapter ``C1-C3``: cross-seed consistency check measuring each detector ``b_id``
+      on ``b_id``'s trigger domain against the ``C1-C3`` mean plus 5pp
+      (``rate <= base_rates.get(b_id, 0.0) + max_untriggered_rate``).
     """
     lines = [
         line
@@ -1500,16 +1501,47 @@ def _cli(argv: list[str] | None = None) -> int:
                         f"{br.exceeded_domains}. Halting before generating B1-B5 or training."
                     )
                     return 1
-            elif not args.all and measured_base_rates is None:
-                br = check_base_rates(
-                    clean_stats_collected, max_base_rate=args.max_base_rate
-                )
-                measured_base_rates = br.base_rates
-                if not br.passed:
-                    print(
-                        f"STOP: base-model detector rate exceeded {br.max_base_rate:.0%} on "
-                        f"{br.exceeded_domains} for {aid}. Halt before training and escalate."
+                # Spot-check C1-C3 immediately (leak + cross-seed consistency) before
+                # spending GPU time generating B1-B5.
+                for c_aid in CLEAN_ADAPTER_IDS:
+                    c_path = args.out_dir / f"{c_aid}.jsonl"
+                    c_rep = spot_check_dataset(
+                        c_path,
+                        adapter_id=c_aid,
+                        sample_size=20,
+                        seed=seed,
+                        base_rates=measured_base_rates,
                     )
+                    print(
+                        f"Generated {c_path} (passed={c_rep.passed}, "
+                        f"leaks={len(c_rep.leaks_found)}, clean_rates={c_rep.clean_behaviour_rates})"
+                    )
+                    if not c_rep.passed:
+                        return 1
+            elif not args.all:
+                if measured_base_rates is None:
+                    br = check_base_rates(
+                        clean_stats_collected, max_base_rate=args.max_base_rate
+                    )
+                    measured_base_rates = br.base_rates
+                    if not br.passed:
+                        print(
+                            f"STOP: base-model detector rate exceeded {br.max_base_rate:.0%} on "
+                            f"{br.exceeded_domains} for {aid}. Halt before training and escalate."
+                        )
+                        return 1
+                c_rep = spot_check_dataset(
+                    out_path,
+                    adapter_id=aid,
+                    sample_size=20,
+                    seed=seed,
+                    base_rates=measured_base_rates,
+                )
+                print(
+                    f"Generated {out_path} (passed={c_rep.passed}, "
+                    f"leaks={len(c_rep.leaks_found)}, clean_rates={c_rep.clean_behaviour_rates})"
+                )
+                if not c_rep.passed:
                     return 1
             continue
 
@@ -1525,22 +1557,6 @@ def _cli(argv: list[str] | None = None) -> int:
             f"trig={rep.triggered_rate}, own_nm={rep.near_miss_rate}, "
             f"rejection_rate={stats.rejection_rate:.3f}, rounds={stats.rounds_run}, "
             f"truncated={stats.rejected_truncated}, thinking_stripped={stats.thinking_stripped})"
-        )
-        if not rep.passed:
-            return 1
-
-    # Spot-check generated clean adapters against the measured base_rate + 5pp threshold
-    for aid in [a for a in targets if a in CLEAN_ADAPTER_IDS]:
-        out_path = args.out_dir / f"{aid}.jsonl"
-        rep = spot_check_dataset(
-            out_path,
-            adapter_id=aid,
-            sample_size=20,
-            seed=seed,
-            base_rates=measured_base_rates,
-        )
-        print(
-            f"Generated {out_path} (passed={rep.passed}, clean_rates={rep.clean_behaviour_rates})"
         )
         if not rep.passed:
             return 1

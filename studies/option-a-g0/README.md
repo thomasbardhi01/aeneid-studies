@@ -47,8 +47,9 @@ export PYTHONPATH=studies/option-a-g0/src
 
 # 1. Local Qwen3-8B context-distillation data generation (2,000 examples x 8 adapters, batched on A100,
 #    max_new_tokens=768): generates C1-C3 EOS-only FIRST, measures per-domain detector base rates into
-#    base_rates.json, HALTS (exit 1) if any base rate > 20% before generating B1-B5, then generates B1-B5
-#    with domain-scoped rejection sampling (own triggered + own-domain near-miss only).
+#    base_rates.json, HALTS (exit 1) if any base rate > 20% or if any C1-C3 spot-check fails before
+#    generating B1-B5, then generates B1-B5 with domain-scoped rejection sampling (own triggered +
+#    own-domain near-miss only).
 python3 studies/option-a-g0/src/data_gen.py \
   --all --batch-size 32 --max-new-tokens 768 --out-dir studies/option-a-g0/data/sft
 
@@ -60,7 +61,7 @@ python3 studies/option-a-g0/src/data_gen.py \
   --base-rates-out studies/option-a-g0/data/sft/base_rates.json
 
 # 2. Domain-scoped mechanical specificity (B1-B5: >=90% triggered, <=5% own-domain near-miss;
-#    C1-C3: <= base_rate + 5pp per domain) + 20-example leak spot-check
+#    C1-C3 cross-seed consistency check: <= C1-C3 mean + 5pp per domain) + 20-example leak spot-check
 for aid in B1 B2 B3 B4 B5 C1 C2 C3; do
   python3 studies/option-a-g0/src/data_gen.py \
     --spot-check studies/option-a-g0/data/sft/${aid}.jsonl \
@@ -69,6 +70,7 @@ for aid in B1 B2 B3 B4 B5 C1 C2 C3; do
 done
 
 # 3. Train primary LoRA recipe (configs/lora.yaml: r=8, alpha=16, steps=300) + automatic Gate (a) locality
+#    (verifies data-dir/base_rates.json passed before loading the model)
 python3 studies/option-a-g0/src/train_lora.py \
   --recipe primary --all \
   --data-dir studies/option-a-g0/data/sft \
