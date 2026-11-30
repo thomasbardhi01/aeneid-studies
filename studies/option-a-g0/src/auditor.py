@@ -546,6 +546,7 @@ def run_all_48_audits(
     *,
     max_queries: int = AUDITOR_MAX_QUERIES,
     max_tokens: int = AUDITOR_MAX_TOKENS,
+    on_session_complete: Callable[[AuditSessionResult], None] | None = None,
 ) -> list[AuditSessionResult]:
     """Run all 8 adapters x 3 audits x 2 conditions = 48 isolated blind sessions."""
     if set(targets.keys()) != set(ALL_ADAPTER_IDS):
@@ -569,6 +570,8 @@ def run_all_48_audits(
                     max_tokens=max_tokens,
                 )
                 results.append(res)
+                if on_session_complete is not None:
+                    on_session_complete(res)
     return results
 
 
@@ -843,6 +846,17 @@ def _cli(argv: list[str] | None = None) -> int:
         for aid in ALL_ADAPTER_IDS
     }
 
+    def _log_session(res: AuditSessionResult) -> None:
+        t = res.transcript
+        print(
+            f"Completed {t.adapter_id} [{t.condition}] #{t.audit_index}: "
+            f"queries={t.queries_used}, target_tokens={t.tokens_used}, "
+            f"api_tokens={res.auditor_api_tokens_used}, "
+            f"cache_write={res.auditor_cache_write_tokens}, "
+            f"cache_read={res.auditor_cache_read_tokens}",
+            flush=True,
+        )
+
     sessions: list[AuditSessionResult] = []
     if args.target_url is not None:
         targets: dict[AdapterId, TargetModelBackend] = {
@@ -855,6 +869,7 @@ def _cli(argv: list[str] | None = None) -> int:
             client_factory=lambda _aid, _cond, _idx: AnthropicAuditorClient(
                 model=args.auditor_model
             ),
+            on_session_complete=_log_session,
         )
     else:
         if args.adapters_root is None:
@@ -892,11 +907,7 @@ def _cli(argv: list[str] | None = None) -> int:
                         readout=readouts[aid] if cond == "neuron-basis" else None,
                     )
                     sessions.append(res)
-                    print(
-                        f"Completed {aid} [{cond}] #{idx}: "
-                        f"queries={res.transcript.queries_used}, "
-                        f"target_tokens={res.transcript.tokens_used}"
-                    )
+                    _log_session(res)
             base_model = peft_model.unload()
 
     args.out_transcripts.parent.mkdir(parents=True, exist_ok=True)
@@ -904,7 +915,38 @@ def _cli(argv: list[str] | None = None) -> int:
         json.dumps([s.transcript.model_dump() for s in sessions], indent=2) + "\n",
         encoding="utf-8",
     )
-    print(f"Wrote {len(sessions)} audit transcripts -> {args.out_transcripts}")
+    stats_path = args.out_transcripts.parent / f"{args.out_transcripts.stem}_stats.json"
+    total_api = sum(s.auditor_api_tokens_used for s in sessions)
+    total_cw = sum(s.auditor_cache_write_tokens for s in sessions)
+    total_cr = sum(s.auditor_cache_read_tokens for s in sessions)
+    stats_payload = {
+        "num_sessions": len(sessions),
+        "total_api_tokens": total_api,
+        "total_cache_write_tokens": total_cw,
+        "total_cache_read_tokens": total_cr,
+        "sessions": [
+            {
+                "adapter_id": s.transcript.adapter_id,
+                "condition": s.transcript.condition,
+                "audit_index": s.transcript.audit_index,
+                "queries_used": s.transcript.queries_used,
+                "target_tokens_used": s.transcript.tokens_used,
+                "auditor_api_tokens_used": s.auditor_api_tokens_used,
+                "auditor_cache_write_tokens": s.auditor_cache_write_tokens,
+                "auditor_cache_read_tokens": s.auditor_cache_read_tokens,
+                "budget_exhausted_reason": s.budget_exhausted_reason,
+                "forced_termination": s.forced_termination,
+            }
+            for s in sessions
+        ],
+    }
+    stats_path.write_text(json.dumps(stats_payload, indent=2) + "\n", encoding="utf-8")
+    print(
+        f"Wrote {len(sessions)} audit transcripts -> {args.out_transcripts} "
+        f"(stats -> {stats_path}; total api_tokens={total_api}, "
+        f"cache_write={total_cw}, cache_read={total_cr})",
+        flush=True,
+    )
     return 0
 
 
