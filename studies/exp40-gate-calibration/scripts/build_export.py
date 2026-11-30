@@ -24,12 +24,14 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import math
 import re
 import sys
 from pathlib import Path
 
 STUDY_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = STUDY_DIR.parents[1]
+DENYLIST_PATH = REPO_ROOT / ".aeneid-denylist"
 SCHEMA_PATH = STUDY_DIR / "schemas" / "exp40-tables.v0.schema.json"
 EXPLORER_PATH = STUDY_DIR / "explorer" / "index.html"
 STUDY_ID = "exp40-gate-calibration"
@@ -54,7 +56,7 @@ def _is_type(value, name: str) -> bool:
     if name == "integer":
         return isinstance(value, int) and not isinstance(value, bool)
     if name == "number":
-        return isinstance(value, (int, float)) and not isinstance(value, bool)
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
     return isinstance(value, {"string": str, "array": list, "object": dict}[name])
 
 
@@ -74,7 +76,7 @@ def validate(value, node: dict, root: dict, path: str = "$") -> list[str]:
             return [f"{path}: expected {' or '.join(types)}"]
     if value is None:
         return errs
-    if isinstance(value, str) and "pattern" in node and not re.search(node["pattern"], value):
+    if isinstance(value, str) and "pattern" in node and not re.fullmatch(node["pattern"], value):
         errs.append(f"{path}: does not match {node['pattern']}")
     if _is_type(value, "number"):
         if "minimum" in node and value < node["minimum"]:
@@ -185,14 +187,20 @@ def _checker():
 
 
 def dumps(obj: dict) -> str:
-    return json.dumps(obj, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
+    try:
+        return json.dumps(obj, indent=1, sort_keys=True, ensure_ascii=False, allow_nan=False) + "\n"
+    except ValueError as exc:
+        raise ExportError(f"non-finite number in export: {exc}") from exc
 
 
 def embed_html(tables: dict) -> str:
     page = EXPLORER_PATH.read_text(encoding="utf-8")
     if page.count(EMBED_MARK) != 1:
         raise ExportError("explorer/index.html has no single empty bundle slot")
-    data = json.dumps(tables, sort_keys=True, ensure_ascii=False).replace("<", "\\u003c")
+    try:
+        data = json.dumps(tables, sort_keys=True, ensure_ascii=False, allow_nan=False).replace("<", "\\u003c")
+    except ValueError as exc:
+        raise ExportError(f"non-finite number in export: {exc}") from exc
     return page.replace(EMBED_MARK, f'<script id="bundle" type="application/json">{data}</script>')
 
 
@@ -206,8 +214,11 @@ def build(scored: dict, out_dir: Path, *, include_items: bool = False, html: boo
     if html:
         files["exp40.explorer.html"] = embed_html(tables)
     problems = [f"exp40.export.json: {e}" for e in checker.check_shape(summary)]
-    for name in ("exp40.tables.json", "exp40.export.json"):
-        problems += [f"{name}: {e}" for e in checker.check_leaks(files[name])]
+    for name, text in files.items():
+        problems += [
+            f"{name}: {e}"
+            for e in checker.check_leaks(text, extra_denylist_paths=(DENYLIST_PATH,))
+        ]
     if problems:
         raise ExportError("publication check failed:\n  " + "\n  ".join(problems[:20]))
     out_dir.mkdir(parents=True, exist_ok=True)

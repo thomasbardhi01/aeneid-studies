@@ -131,8 +131,64 @@ def test_explorer_is_one_file_and_embeds_safely(scored, tmp_path, monkeypatch):
     page = be.EXPLORER_PATH.read_text()
     assert page.count(be.EMBED_MARK) == 1
     assert not re.search(r'(?:src|href)\s*=\s*["\']?(?:https?:)?//', page)
-    assert "<link" not in page and "@import" not in page and "innerHTML" not in page
+    assert "<link" not in page and "@import" not in page and "innerHTML" not in page and "fetch(" not in page
     html = be.build(scored, tmp_path / "out", html=True)[2].read_text()
     embedded = re.search(r'<script id="bundle" type="application/json">(.*?)</script>', html, re.S).group(1)
     assert "<" not in embedded
     assert json.loads(embedded)["schema"] == "exp40-tables.v0"
+
+
+def test_repo_root_denylist_applies_from_different_cwd(scored, tmp_path, monkeypatch):
+    repo_dir = tmp_path / "repo"
+    other_cwd = tmp_path / "other_cwd"
+    repo_dir.mkdir()
+    other_cwd.mkdir()
+    (repo_dir / ".aeneid-denylist").write_text("# private names\np001\n")
+    monkeypatch.setattr(be, "DENYLIST_PATH", repo_dir / ".aeneid-denylist")
+    monkeypatch.chdir(other_cwd)
+    with pytest.raises(be.ExportError, match="denylisted name"):
+        be.build(scored, other_cwd / "out", include_items=True)
+    assert not (other_cwd / "out").exists()
+
+
+def test_denylist_leak_in_explorer_html_is_rejected(scored, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".aeneid-denylist").write_text("secret-client-codename\n")
+    leaky_html = tmp_path / "leaky_index.html"
+    leaky_html.write_text(
+        be.EXPLORER_PATH.read_text(encoding="utf-8").replace(
+            "</body>", "<!-- secret-client-codename -->\n</body>"
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(be, "EXPLORER_PATH", leaky_html)
+    with pytest.raises(be.ExportError, match=r"exp40\.explorer\.html.*denylisted name"):
+        be.build(scored, tmp_path / "out", html=True)
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("bad_val", [float("nan"), float("inf"), float("-inf")])
+def test_non_finite_numbers_are_rejected_and_write_nothing(scored, tmp_path, monkeypatch, bad_val):
+    monkeypatch.chdir(tmp_path)
+    scored["paired"][0]["rate"] = bad_val
+    with pytest.raises(be.ExportError, match="expected number or null"):
+        be.build(scored, tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("bad_val", [float("nan"), float("inf")])
+def test_non_finite_compute_usd_total_is_rejected_by_dumps(scored, tmp_path, monkeypatch, bad_val):
+    monkeypatch.chdir(tmp_path)
+    scored["compute_usd_total"] = bad_val
+    with pytest.raises(be.ExportError, match="non-finite"):
+        be.build(scored, tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+
+
+def test_trailing_newline_in_pattern_field_is_rejected(scored, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    scored["items"][1]["id"] = "p001\n"
+    with pytest.raises(be.ExportError, match="does not match"):
+        be.build(scored, tmp_path / "out", include_items=True)
+    assert not (tmp_path / "out").exists()
+

@@ -393,9 +393,7 @@ document.getElementById("file").addEventListener("change", (e) => {
   if (f) f.text().then(load).catch(fail);
 });
 const embedded = document.getElementById("bundle").textContent.trim();
-const remote = new URLSearchParams(location.search).get("bundle");
 if (embedded) { try { load(embedded); } catch (e) { fail(e); } }
-else if (remote) fetch(remote).then((r) => r.text()).then(load).catch(fail);
 let timer = 0, width = innerWidth;
 addEventListener("resize", () => { if (innerWidth === width) return; width = innerWidth; clearTimeout(timer); timer = setTimeout(() => current && render(current), 150); });
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => current && render(current));
