@@ -6,7 +6,9 @@ Exit code 0 = all pass; 1 = a failure (each one is printed).
 """
 import json, re, sys
 from datetime import datetime
+from pathlib import Path
 
+REPO_ROOT = Path(__file__).resolve().parents[1]
 REQUIRED = ["schema", "study", "prereg_sha256", "generated_at", "status", "metrics", "runs"]
 ALLOWED = set(REQUIRED) | {"title", "amendments_sha256", "kill_criteria", "compute_usd_total", "links"}
 STATUS = {"preregistered", "running", "passed", "failed", "stopped", "reported"}
@@ -23,14 +25,26 @@ LEAKS = [
     ("private key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
     ("port url", re.compile(r"https?://[^\s/]+:\d{2,5}")),
 ]
-# Names the owner lists in a local, untracked file, one per line (private repos, clients, machines).
-try:
-    with open(".aeneid-denylist") as f:
-        for w in (l.strip() for l in f):
+
+
+def _denylist_patterns(extra_paths=()):
+    """Load local, untracked .aeneid-denylist from REPO_ROOT, CWD, and any extra paths."""
+    seen = set()
+    patterns = []
+    candidates = [REPO_ROOT / ".aeneid-denylist", Path.cwd() / ".aeneid-denylist", *(Path(p) for p in extra_paths)]
+    for path in candidates:
+        try:
+            resolved = path.resolve()
+        except OSError:
+            continue
+        if resolved in seen or not resolved.is_file():
+            continue
+        seen.add(resolved)
+        for line in resolved.read_text(encoding="utf-8").splitlines():
+            w = line.strip()
             if w and not w.startswith("#"):
-                LEAKS.append(("denylisted name", re.compile(re.escape(w), re.I)))
-except FileNotFoundError:
-    pass
+                patterns.append(("denylisted name", re.compile(re.escape(w), re.I)))
+    return patterns
 
 
 def check_shape(d):
@@ -72,9 +86,9 @@ def check_shape(d):
     return errs
 
 
-def check_leaks(text):
+def check_leaks(text, extra_denylist_paths=()):
     errs = []
-    for label, rx in LEAKS:
+    for label, rx in [*LEAKS, *_denylist_patterns(extra_denylist_paths)]:
         for m in rx.finditer(text):
             errs.append(f"possible leak ({label}): {m.group(0)[:60]}")
     return errs

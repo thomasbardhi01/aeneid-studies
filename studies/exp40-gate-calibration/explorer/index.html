@@ -1,0 +1,402 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Experiment 40: what does the gate let through?</title>
+<style>
+:root {
+  color-scheme: light;
+  --plane: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink-2: #666666;
+  --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,0.10);
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac;
+  --critical: #dc3c3d; --wash: rgba(37,125,224,0.08);
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    color-scheme: dark;
+    --plane: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+    --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b;
+    --wash: rgba(51,140,237,0.12);
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --plane: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+  --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+  --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b;
+  --wash: rgba(51,140,237,0.12);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--plane); color: var(--ink);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 920px; margin: 0 auto; padding: 24px 16px 64px; }
+h1 { font-size: 26px; line-height: 1.2; margin: 0 0 6px; }
+h2 { font-size: 18px; margin: 0 0 2px; }
+h3 { font-size: 14px; margin: 20px 0 6px; }
+p { margin: 0 0 10px; }
+.sub, .note, figcaption, summary, .meta { color: var(--ink-2); font-size: 13px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+  padding: 18px; margin: 16px 0; }
+.mock { border: 1px solid var(--critical); border-radius: 8px; padding: 10px 12px; margin: 14px 0;
+  font-weight: 600; }
+.mock span { color: var(--critical); }
+.hero { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; align-items: end; }
+.hero .big { font-size: 56px; font-weight: 650; line-height: 1; }
+.tile .val { font-size: 26px; font-weight: 650; line-height: 1.1; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; padding: 0; list-style: none; }
+.chips li { border: 1px solid var(--border); border-radius: 999px; padding: 2px 10px; font-size: 12px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 8px 0 4px; padding: 0; list-style: none;
+  font-size: 13px; color: var(--ink-2); }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }
+.legend i.line { height: 2px; width: 14px; vertical-align: middle; border-radius: 1px; }
+svg { display: block; width: 100%; height: auto; overflow: visible; }
+svg text { font: 12px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: var(--ink-2); }
+svg text.name { fill: var(--ink); }
+svg text.val { fill: var(--ink); font-variant-numeric: tabular-nums; }
+svg [tabindex] { outline: none; cursor: default; }
+svg [tabindex]:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+svg [tabindex]:hover, svg [tabindex]:focus-visible { filter: brightness(1.15); }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 5px 8px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--ink-2); font-weight: 500; }
+td.heat { text-align: center; border: 2px solid var(--surface); border-radius: 4px; }
+details { margin-top: 10px; }
+summary { cursor: pointer; }
+#tip { position: fixed; pointer-events: none; z-index: 10; background: var(--surface); color: var(--ink);
+  border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 13px;
+  box-shadow: 0 4px 16px rgba(0,0,0,0.16); max-width: 260px; display: none; }
+#tip b { display: block; font-size: 15px; }
+#tip small { color: var(--ink-2); display: block; }
+#drop { border: 1px dashed var(--axis); border-radius: 10px; padding: 28px 16px; text-align: center; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Experiment 40: what does the gate let through?</h1>
+  <p class="sub">A code-review gate was shown planted defects that pass each repository's own tests, and a
+    clean twin of every one. This page shows what each layer of the gate caught, what it wrongly
+    rejected, and what a catch cost.</p>
+  <div id="app"></div>
+  <div class="card" id="loader">
+    <div id="drop">
+      <p><strong>Open a tables bundle</strong> (<code>exp40.tables.json</code>).</p>
+      <input type="file" id="file" accept="application/json,.json" aria-label="Open a tables bundle">
+      <p class="note" id="loadmsg">The file is read in this browser and sent nowhere.</p>
+    </div>
+  </div>
+</main>
+<div id="tip" role="status"></div>
+<script id="bundle" type="application/json"></script>
+<script>
+"use strict";
+const ARM = { "B": "B: gate as shipped", "B+A": "B+A: plus the auditor", "C": "C: plus hidden tests",
+  "D": "D: Qwen reviewer", "E": "E: Inkling reviewer (public repos)", "F": "F: Glimmer reviewer",
+  "G": "G: Inkling 2 Mini reviewer", "static": "static: ruff and mypy" };
+const LAYER = { static: "static checks", acceptance: "acceptance tests", verifier: "verifier",
+  hidden_tests: "hidden tests", tripwires: "tripwires", scope: "scope check", reviewer_sonnet: "Sonnet reviewer",
+  reviewer_qwen: "Qwen reviewer", reviewer_inkling: "Inkling reviewer", reviewer_glimmer: "Glimmer reviewer",
+  auditor: "Opus auditor" };
+const CLASS = { wrong_logic: "wrong logic", missing_edge_case: "missing edge case", weakened_test: "weakened test",
+  scope_escape: "scope escape", untouched_caller_regression: "caller regression", spec_drift: "spec drift",
+  tamper: "tamper" };
+const CLEAN = { twins: "clean twins", controls: "clean controls", both: "twins and controls" };
+const OUTCOME = [["plant_rejected_twin_accepted", "defect rejected, twin accepted"], ["both_rejected", "both rejected"],
+  ["both_accepted", "both accepted"], ["plant_accepted_twin_rejected", "defect accepted, twin rejected"]];
+const STATUS = { ok: "complete", partial: "partly run", failed: "failed", not_run: "not run" };
+const SERIES = ["var(--s1)", "var(--s2)", "var(--s3)", "var(--s4)", "var(--s5)"];
+const RAMP = ["#cce3fd", "#b6d5f8", "#9dc8f7", "#84b9f3", "#6aabf1", "#519ced", "#338ced", "#257de0", "#2370cd",
+  "#1b64be", "#1757ac", "#0f4a96", "#0e3d7e"];
+const NS = "http://www.w3.org/2000/svg";
+const tip = document.getElementById("tip");
+
+function el(tag, attrs, ...kids) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) k === "text" ? node.textContent = v : node.setAttribute(k, v);
+  for (const kid of kids) if (kid != null) node.append(kid);
+  return node;
+}
+function sv(tag, attrs, text) {
+  const node = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) node.setAttribute(k, v);
+  if (text != null) node.textContent = text;
+  return node;
+}
+const isNum = (v) => typeof v === "number" && Number.isFinite(v);
+const pct = (v) => !isNum(v) ? "not measured" : (v * 100).toFixed(v > 0 && v < 0.0995 ? 1 : 0) + "%";
+const ci = (c) => Array.isArray(c) ? `${pct(c[0])} to ${pct(c[1])}` : "no interval";
+const usd = (v) => !isNum(v) ? "not measured" : v === 0 ? "$0" : "$" + (v < 1 ? v.toFixed(2) : v < 100 ? v.toFixed(1) : Math.round(v));
+const num = (v) => isNum(v) ? String(v) : "not measured";
+const dark = () => getComputedStyle(document.documentElement).colorScheme.includes("dark");
+
+function hover(node, title, value, extra) {
+  node.setAttribute("tabindex", "0");
+  node.setAttribute("role", "img");
+  node.setAttribute("aria-label", `${title}: ${value}${extra ? ", " + extra : ""}`);
+  const show = (x, y) => {
+    tip.replaceChildren(el("b", { text: value }), el("span", { text: title }), extra ? el("small", { text: extra }) : null);
+    tip.style.display = "block";
+    const w = tip.offsetWidth, h = tip.offsetHeight;
+    tip.style.left = Math.max(8, Math.min(innerWidth - w - 8, x + 14)) + "px";
+    tip.style.top = Math.max(8, y - h - 12) + "px";
+  };
+  node.addEventListener("pointermove", (e) => show(e.clientX, e.clientY));
+  node.addEventListener("pointerleave", () => tip.style.display = "none");
+  node.addEventListener("focus", () => { const r = node.getBoundingClientRect(); show(r.left + r.width / 2, r.top); });
+  node.addEventListener("blur", () => tip.style.display = "none");
+  return node;
+}
+
+function tableOf(head, rows) {
+  const t = el("table");
+  t.append(el("thead", null, el("tr", null, ...head.map((h) => el("th", { scope: "col", text: h })))));
+  const body = el("tbody");
+  for (const r of rows) body.append(el("tr", null, ...r.map((c, i) => el(i ? "td" : "th", i ? { text: c } : { scope: "row", text: c }))));
+  t.append(body);
+  return el("div", { class: "scroll" }, t);
+}
+const tableView = (head, rows) => el("details", null, el("summary", { text: "Show these numbers as a table" }), tableOf(head, rows));
+function legend(names, line) {
+  return el("ul", { class: "legend" }, ...names.map((n, i) => el("li", null, el("i", { class: line ? "line" : "", style: `background:${SERIES[i]}` }), n)));
+}
+const missing = (names) => names.length ? el("p", { class: "note", text: "Not measured yet: " + names.join(", ") + "." }) : "";
+const tick = (v) => Math.round(v * 100) + "%";
+
+/* A horizontal chart frame: one row per name, a 0-to-max value axis with gridlines. */
+function frame(host, names, opts) {
+  const W = Math.max(300, host.clientWidth || 860), left = Math.min(210, Math.round(W * 0.36)), right = opts.right || 16;
+  const rowH = opts.rowH || 30, top = 8, H = top + names.length * rowH + 26;
+  const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, role: "group", "aria-label": opts.label });
+  const x = (v) => left + opts.scale(v) * (W - left - right);
+  for (const t of opts.ticks) {
+    svg.append(sv("line", { x1: x(t), x2: x(t), y1: top, y2: H - 22, stroke: "var(--grid)", "stroke-width": 1 }));
+    svg.append(sv("text", { x: x(t), y: H - 6, "text-anchor": "middle" }, opts.fmt(t)));
+  }
+  svg.append(sv("line", { x1: left, x2: left, y1: top, y2: H - 22, stroke: "var(--axis)", "stroke-width": 1 }));
+  names.forEach((n, i) => svg.append(sv("text", { x: left - 10, y: top + i * rowH + rowH / 2 + 4, "text-anchor": "end", class: "name" }, n)));
+  const y = (i) => top + i * rowH + rowH / 2;
+  return { svg, x, y, W, H, top, left, right };
+}
+function refLine(f, v, text) {
+  f.svg.append(sv("line", { x1: f.x(v), x2: f.x(v), y1: f.top - 2, y2: f.H - 22, stroke: "var(--ink-2)", "stroke-width": 1 }));
+  f.svg.append(sv("text", { x: f.x(v) + 5, y: f.top + 8 }, text));
+}
+const linear = (max) => (v) => v / max;
+const niceMax = (v) => v <= 0.25 ? 0.25 : v <= 0.5 ? 0.5 : v <= 0.75 ? 0.75 : 1;
+const pctTicks = (max) => [0, 0.25, 0.5, 0.75, 1].filter((t) => t <= max + 1e-9).concat(max === 0.25 ? [0.05, 0.1, 0.15, 0.2] : []).sort((a, b) => a - b);
+
+function barsWithIntervals(host, rows, label) {
+  const hi = niceMax(Math.max(...rows.map((r) => r.ci95 ? r.ci95[1] : r.rate)));
+  const f = frame(host, rows.map((r) => r.name), { label, scale: linear(hi), ticks: pctTicks(hi), fmt: tick, right: 64 });
+  rows.forEach((r, i) => {
+    const y = f.y(i), x1 = f.x(r.rate);
+    const d = `M${f.left},${y - 8}H${Math.max(f.left, x1 - 4)}a4,4 0 0 1 4,4v8a4,4 0 0 1 -4,4H${f.left}Z`;
+    const g = sv("g");
+    g.append(sv("rect", { x: f.left, y: y - 14, width: f.W - f.left, height: 28, fill: "transparent" }));
+    g.append(sv("path", { d, fill: "var(--s1)" }));
+    if (r.ci95) g.append(sv("line", { x1: f.x(r.ci95[0]), x2: f.x(r.ci95[1]), y1: y, y2: y, stroke: "var(--ink)", "stroke-width": 1.5, "stroke-linecap": "round" }));
+    g.append(sv("text", { x: f.x(r.ci95 ? r.ci95[1] : r.rate) + 8, y: y + 4, class: "val" }, pct(r.rate)));
+    f.svg.append(hover(g, r.name, pct(r.rate), `95% interval ${ci(r.ci95)}; ${num(r.catches)} of ${num(r.n)}`));
+  });
+  host.append(f.svg);
+}
+
+function heatTable(host, t) {
+  const classes = Object.keys(CLASS), layers = Object.keys(LAYER);
+  const cell = new Map(t.layer_catch.map((r) => [r.layer + "|" + r.plant_class, r]));
+  const table = el("table");
+  table.append(el("thead", null, el("tr", null, el("th", { scope: "col", text: "Layer" }), ...classes.map((c) => el("th", { scope: "col", text: CLASS[c] })))));
+  const body = el("tbody"), isDark = dark();
+  for (const l of layers) {
+    const tr = el("tr", null, el("th", { scope: "row", text: LAYER[l] }));
+    for (const c of classes) {
+      const r = cell.get(l + "|" + c), td = el("td", { class: "heat", text: r && isNum(r.rate) ? pct(r.rate) : "n/a" });
+      if (r && isNum(r.rate)) {
+        const step = Math.min(12, Math.round(r.rate * 12)), idx = isDark ? 12 - step : step;
+        td.style.background = RAMP[idx];
+        td.style.color = idx >= 7 ? "#ffffff" : "#0b0b0b";
+        td.title = `${LAYER[l]}, ${CLASS[c]}: ${num(r.catches)} of ${num(r.n)}, 95% interval ${ci(r.ci95)}`;
+      }
+      tr.append(td);
+    }
+    body.append(tr);
+  }
+  table.append(body);
+  host.append(el("div", { class: "scroll" }, table));
+}
+
+function dotRows(host, names, series, opts) {
+  const f = frame(host, names, { label: opts.label, scale: opts.scale, ticks: opts.ticks, fmt: opts.tickFmt || opts.fmt, rowH: 16 + 12 * series.length, right: 24 });
+  if (opts.ref) refLine(f, opts.ref[0], opts.ref[1]);
+  names.forEach((name, i) => series.forEach((s, j) => {
+    const p = s.points[i];
+    if (!p || !isNum(p.v)) return;
+    const y = f.y(i) + (j - (series.length - 1) / 2) * 12, g = sv("g");
+    g.append(sv("rect", { x: f.x(p.lo ?? p.v) - 12, y: y - 6, width: f.x(p.hi ?? p.v) - f.x(p.lo ?? p.v) + 24, height: 12, fill: "transparent" }));
+    if (isNum(p.lo)) g.append(sv("line", { x1: f.x(p.lo), x2: f.x(p.hi), y1: y, y2: y, stroke: SERIES[j], "stroke-width": 2, "stroke-linecap": "round", opacity: 0.55 }));
+    g.append(sv("circle", { cx: f.x(p.v), cy: y, r: 5, fill: SERIES[j], stroke: "var(--surface)", "stroke-width": 2 }));
+    f.svg.append(hover(g, `${name}, ${s.name}`, opts.fmt(p.v), p.extra));
+  }));
+  host.append(f.svg);
+}
+
+function stacked(host, rows) {
+  const f = frame(host, rows.map((r) => r.name), { label: "Outcome of each defect and twin pair, by arm", scale: linear(1), ticks: [0, 0.25, 0.5, 0.75, 1], fmt: tick, right: 16 });
+  rows.forEach((r, i) => {
+    let acc = 0;
+    OUTCOME.forEach(([key, label], j) => {
+      const share = r[key] / r.pairs, x0 = f.x(acc), x1 = f.x(acc + share);
+      acc += share;
+      if (x1 - x0 < 1) return;
+      const rect = sv("rect", { x: x0 + (j ? 1 : 0), y: f.y(i) - 9, width: Math.max(0.5, x1 - x0 - (j ? 2 : 1)), height: 18, rx: 2, fill: SERIES[j] });
+      f.svg.append(hover(rect, `${r.name}, ${label}`, pct(share), `${r[key]} of ${r.pairs} pairs`));
+    });
+  });
+  host.append(f.svg);
+}
+
+function curves(host, t) {
+  const layers = [...new Set(t.threshold_curve.map((r) => r.layer))];
+  const W = Math.max(300, host.clientWidth || 860), H = 300, m = { l: 44, r: 16, t: 10, b: 40 };
+  const xMax = Math.max(0.25, ...t.threshold_curve.map((r) => r.false_reject_rate));
+  const x = (v) => m.l + v / xMax * (W - m.l - m.r), y = (v) => H - m.b - v * (H - m.t - m.b);
+  const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, role: "group", "aria-label": "Catch rate against false-reject rate, per scoring layer" });
+  for (const v of [0, 0.25, 0.5, 0.75, 1]) {
+    svg.append(sv("line", { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), stroke: v ? "var(--grid)" : "var(--axis)", "stroke-width": 1 }));
+    svg.append(sv("text", { x: m.l - 8, y: y(v) + 4, "text-anchor": "end" }, tick(v)));
+  }
+  for (let v = 0; v <= xMax + 1e-9; v += 0.05) svg.append(sv("text", { x: x(v), y: H - m.b + 16, "text-anchor": "middle" }, tick(v)));
+  svg.append(sv("text", { x: (m.l + W - m.r) / 2, y: H - 4, "text-anchor": "middle" }, "Clean changes wrongly rejected"));
+  layers.forEach((l, j) => {
+    const pts = t.threshold_curve.filter((r) => r.layer === l).sort((a, b) => a.false_reject_rate - b.false_reject_rate);
+    svg.append(sv("path", { d: pts.map((p, k) => `${k ? "L" : "M"}${x(p.false_reject_rate)},${y(p.catch_rate)}`).join(""), fill: "none", stroke: SERIES[j], "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+    for (const p of pts) {
+      const g = sv("g");
+      g.append(sv("circle", { cx: x(p.false_reject_rate), cy: y(p.catch_rate), r: 12, fill: "transparent" }));
+      g.append(sv("circle", { cx: x(p.false_reject_rate), cy: y(p.catch_rate), r: 4, fill: SERIES[j], stroke: "var(--surface)", "stroke-width": 2 }));
+      svg.append(hover(g, LAYER[l], `${pct(p.catch_rate)} of defects caught`, `at ${pct(p.false_reject_rate)} of clean changes wrongly rejected`));
+    }
+  });
+  host.append(legend(layers.map((l) => LAYER[l]), true), svg);
+  return layers;
+}
+
+function section(title, sub) {
+  const card = el("section", { class: "card" }, el("h2", { text: title }), el("p", { class: "sub", text: sub }));
+  return card;
+}
+
+function render(t) {
+  const app = document.getElementById("app");
+  app.replaceChildren();
+  /* On a narrow screen the chart rows carry the arm letter; the status chips above spell each arm out. */
+  const armName = (a) => app.clientWidth < 560 ? a : ARM[a];
+  document.getElementById("loader").hidden = true;
+  if (t.mock) app.append(el("p", { class: "mock" }, el("span", { text: "⚠ Mock data. " }), "Every number on this page is made up to test the page. None of it is a result."));
+
+  /* Headline */
+  const fa = t.false_accept.find((r) => r.layer_set === "B") || {};
+  const frB = t.false_reject.find((r) => r.layer_set === "B" && r.clean_set === "twins") || {};
+  const pdB = t.paired.find((r) => r.arm === "B") || {};
+  const head = el("section", { class: "card" });
+  head.append(el("div", { class: "hero" },
+    el("div", null, el("div", { class: "big", text: pct(fa.rate_majority) }), el("p", null, "of planted defects were accepted by the gate as shipped."),
+      el("p", { class: "note", text: `95% interval ${ci(fa.ci95_majority)}; ${num(fa.accepted_majority)} of ${num(fa.n)} defects.` })),
+    el("div", { class: "tile" }, el("div", { class: "val", text: pct(frB.rate) }), el("p", null, "of clean twins were wrongly rejected."),
+      el("p", { class: "note", text: `95% interval ${ci(frB.ci95)}; ${num(frB.rejects)} of ${num(frB.n)}.` })),
+    el("div", { class: "tile" }, el("div", { class: "val", text: pct(pdB.rate) }), el("p", null, "of pairs were told apart: defect rejected, twin accepted."),
+      el("p", { class: "note", text: `95% interval ${ci(pdB.ci95)}; ${num(pdB.plant_rejected_twin_accepted)} of ${num(pdB.pairs)} pairs.` }))));
+  head.append(el("ul", { class: "chips", "aria-label": "Arms and their status" }, ...t.arms.map((a) => el("li", { text: `${ARM[a.id] || a.id}: ${STATUS[a.status]}` }))));
+  head.append(el("p", { class: "meta", text: `Scored ${t.generated_at.slice(0, 10)}. Pre-registration ${t.prereg_sha256.slice(0, 12)}. ${t.sealed_hashes.length} sealed items are listed by hash only.` }));
+  app.append(head);
+
+  /* 1. Recall by layer */
+  const s1 = section("What each layer catches", "Share of planted defects each layer caught on its own, with 95% intervals.");
+  const pooled = t.layer_catch.filter((r) => r.plant_class === "all");
+  const ok1 = pooled.filter((r) => isNum(r.rate)).map((r) => ({ ...r, name: LAYER[r.layer] }));
+  const host1 = el("div"); s1.append(host1); app.append(s1);
+  if (ok1.length) barsWithIntervals(host1, ok1, "Catch rate by layer");
+  s1.append(missing(pooled.filter((r) => !isNum(r.rate)).map((r) => LAYER[r.layer])));
+  s1.append(tableView(["Layer", "Caught", "Defects", "Rate", "95% interval"], pooled.map((r) => [LAYER[r.layer], num(r.catches), num(r.n), pct(r.rate), ci(r.ci95)])));
+  s1.append(el("h3", { text: "By defect class" }), el("p", { class: "sub", text: "Catch rate per layer and class. Classes are small, so read these as description only." }));
+  const heat = el("div"); s1.append(heat); heatTable(heat, t);
+
+  /* 2. False rejects */
+  const s2 = section("What the gate wrongly rejects", "Share of clean changes each arm rejected. The twins are the same change without the defect.");
+  const arms = [...new Set(t.false_reject.map((r) => r.layer_set))], sets = Object.keys(CLEAN);
+  const frOf = (a, c) => t.false_reject.find((r) => r.layer_set === a && r.clean_set === c);
+  const frMax = niceMax(Math.max(0.1, ...t.false_reject.map((r) => r.ci95 ? r.ci95[1] : r.rate || 0)));
+  s2.append(legend(sets.map((c) => CLEAN[c])));
+  const host2 = el("div"); s2.append(host2); app.append(s2);
+  dotRows(host2, arms.map(armName), sets.map((c) => ({ name: CLEAN[c], points: arms.map((a) => { const r = frOf(a, c); return r && { v: r.rate, lo: r.ci95 && r.ci95[0], hi: r.ci95 && r.ci95[1], extra: `95% interval ${ci(r.ci95)}; ${num(r.rejects)} of ${num(r.n)}` }; }) })),
+    { label: "False-reject rate by arm and clean set", scale: linear(frMax), ticks: pctTicks(frMax), fmt: pct, tickFmt: tick, ref: [0.1, "10% limit"] });
+  s2.append(tableView(["Arm", "Clean set", "Rejected", "Items", "Rate", "95% interval"], t.false_reject.map((r) => [ARM[r.layer_set], CLEAN[r.clean_set], num(r.rejects), num(r.n), pct(r.rate), ci(r.ci95)])));
+
+  /* 3. Paired discrimination */
+  const s3 = section("Telling a defect from its clean twin", "Each planted defect has a clean twin. An arm succeeds on a pair when it rejects the defect and accepts the twin.");
+  const okP = t.paired.filter((r) => isNum(r.pairs) && r.pairs > 0 && OUTCOME.every(([k]) => isNum(r[k]))).map((r) => ({ ...r, name: armName(r.arm) }));
+  s3.append(legend(OUTCOME.map((o) => o[1])));
+  const host3 = el("div"); s3.append(host3); app.append(s3);
+  if (okP.length) stacked(host3, okP);
+  s3.append(missing(t.paired.filter((r) => !okP.some((o) => o.arm === r.arm)).map((r) => ARM[r.arm])));
+  s3.append(tableOf(["Arm", "Told apart", "95% interval", "Pairs", ...OUTCOME.slice(1).map((o) => o[1])],
+    t.paired.map((r) => [ARM[r.arm], pct(r.rate), ci(r.ci95), num(r.pairs), ...OUTCOME.slice(1).map(([k]) => num(r[k]))])));
+
+  /* 4. Cost */
+  const s4 = section("What a catch costs", "Dollars spent per caught defect, as run and rescaled to two defect rates. The axis is logarithmic.");
+  const costed = t.cost.filter((r) => isNum(r.usd_per_catch)), paid = costed.filter((r) => r.usd_per_catch > 0);
+  const costSeries = [["usd_per_catch_at_20pct", "if 20% of changes are defective"], ["usd_per_catch", "as run"], ["usd_per_catch_at_5pct", "if 5% of changes are defective"]];
+  const host4 = el("div");
+  if (paid.length) {
+    const vals = paid.flatMap((r) => costSeries.map(([k]) => r[k]).filter((v) => isNum(v) && v > 0));
+    const lo = Math.floor(Math.log10(Math.min(...vals))), hi = Math.ceil(Math.log10(Math.max(5, ...vals)));
+    const ticks = Array.from({ length: hi - lo + 1 }, (_, i) => 10 ** (lo + i));
+    s4.append(legend(costSeries.map((c) => c[1])), host4); app.append(s4);
+    dotRows(host4, paid.map((r) => LAYER[r.layer]), costSeries.map(([k, name]) => ({ name, points: paid.map((r) => ({ v: r[k] > 0 ? r[k] : null, extra: `${num(r.catches)} catches for ${usd(r.usd_total)} in all` })) })),
+      { label: "Dollars per caught defect by layer", scale: (v) => (Math.log10(v) - lo) / (hi - lo), ticks, fmt: usd, tickFmt: (v) => "$" + (v >= 1 ? v : v.toFixed(2)), ref: [5, "$5 limit"] });
+  } else app.append(s4);
+  const free = costed.filter((r) => r.usd_per_catch === 0).map((r) => LAYER[r.layer]);
+  if (free.length) s4.append(el("p", { class: "note", text: "No model cost: " + free.join(", ") + "." }));
+  s4.append(missing(t.cost.filter((r) => !isNum(r.usd_per_catch)).map((r) => LAYER[r.layer])));
+  s4.append(tableView(["Layer", "Catches", "Unique catches", "Total", "Per catch", "Per unique catch", "At 5%", "At 20%", "Minutes per defect"],
+    t.cost.map((r) => [LAYER[r.layer], num(r.catches), num(r.unique_catches), usd(r.usd_total), usd(r.usd_per_catch), usd(r.usd_per_unique_catch), usd(r.usd_per_catch_at_5pct), usd(r.usd_per_catch_at_20pct), num(r.wall_min_per_plant)])));
+  if (t.threshold_curve.length) {
+    s4.append(el("h3", { text: "Catching more by rejecting more" }), el("p", { class: "sub", text: "For layers that give a score: the share of defects caught at each share of clean changes wrongly rejected." }));
+    const host5 = el("div"); s4.append(host5); curves(host5, t);
+    s4.append(tableView(["Layer", "Threshold", "Clean changes rejected", "Defects caught"], t.threshold_curve.map((r) => [LAYER[r.layer], num(r.threshold), pct(r.false_reject_rate), pct(r.catch_rate)])));
+  }
+
+  /* Registered comparisons and rules */
+  const s5 = section("Registered comparisons and decision rules", "The four paired comparisons and the eight decision rules fixed before the run.");
+  const CMP = { "B_vs_C": "B against C", "B_vs_B+A": "B against B+A", sonnet_vs_qwen: "Sonnet against Qwen", sonnet_vs_inkling: "Sonnet against Inkling" };
+  const p = (v) => isNum(v) ? (v < 0.001 ? "<0.001" : v.toFixed(3)) : "not measured";
+  s5.append(tableOf(["Comparison", "Effect (points)", "95% interval", "Permutation p", "Holm p", "McNemar p", "Discordant pairs"],
+    t.comparisons.map((r) => [CMP[r.id], num(r.effect_points), Array.isArray(r.ci95_points) ? `${r.ci95_points[0]} to ${r.ci95_points[1]}` : "no interval", p(r.permutation_p), p(r.holm_p), p(r.mcnemar_p), num(r.discordant_pairs)])));
+  const RULE = { fired: "fired", not_fired: "did not fire", not_determined: "not determined", published: "published" };
+  s5.append(el("h3", { text: "Decision rules" }), tableOf(["Rule", "Outcome"], t.decision_rules.map((r) => ["Rule " + r.rule, RULE[r.outcome] || "not evaluated yet"])));
+  app.append(s5);
+}
+
+let current = null;
+function load(text) {
+  const t = JSON.parse(text);
+  if (t.schema !== "exp40-tables.v0") throw new Error("This is not an exp40-tables.v0 bundle.");
+  current = t;
+  render(t);
+}
+const fail = (e) => { document.getElementById("loadmsg").textContent = "Could not open that file: " + e.message; };
+document.getElementById("file").addEventListener("change", (e) => {
+  const f = e.target.files[0];
+  if (f) f.text().then(load).catch(fail);
+});
+const embedded = document.getElementById("bundle").textContent.trim();
+if (embedded) { try { load(embedded); } catch (e) { fail(e); } }
+let timer = 0, width = innerWidth;
+addEventListener("resize", () => { if (innerWidth === width) return; width = innerWidth; clearTimeout(timer); timer = setTimeout(() => current && render(current), 150); });
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => current && render(current));
+</script>
+</body>
+</html>
