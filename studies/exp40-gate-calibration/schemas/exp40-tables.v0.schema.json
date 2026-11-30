@@ -1,0 +1,812 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "exp40-tables.v0",
+ "title": "Experiment 40 (gate calibration): public tables bundle (v0)",
+ "description": "Frozen 2026-11-30 from the empty tables of the report skeleton, before any score existed. Every number is copied from the registered scorer's output; a cell that was not measured is null.",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "schema",
+  "study",
+  "mock",
+  "generated_at",
+  "prereg_sha256",
+  "arms",
+  "corpus",
+  "false_accept",
+  "comparisons",
+  "false_reject",
+  "paired",
+  "reviewer_aggregate",
+  "layer_catch",
+  "visibility",
+  "threshold_curve",
+  "cost",
+  "human_baseline",
+  "natural_misses",
+  "decision_rules",
+  "sealed_hashes"
+ ],
+ "properties": {
+  "schema": {
+   "const": "exp40-tables.v0"
+  },
+  "study": {
+   "const": "exp40-gate-calibration"
+  },
+  "mock": {
+   "type": "boolean"
+  },
+  "generated_at": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+  },
+  "prereg_sha256": {
+   "$ref": "#/$defs/sha256"
+  },
+  "freeze_sha256": {
+   "$ref": "#/$defs/sha256"
+  },
+  "scorer_commit": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "pattern": "^[0-9a-f]{7,40}$"
+  },
+  "arms": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "id",
+     "status"
+    ],
+    "properties": {
+     "id": {
+      "enum": [
+       "B",
+       "B+A",
+       "C",
+       "D",
+       "E",
+       "F",
+       "static",
+       "G"
+      ]
+     },
+     "status": {
+      "enum": [
+       "ok",
+       "partial",
+       "failed",
+       "not_run"
+      ]
+     },
+     "scope": {
+      "enum": [
+       "all",
+       "public_only",
+       "bench_only"
+      ]
+     },
+     "usd_total": {
+      "$ref": "#/$defs/usd"
+     }
+    }
+   }
+  },
+  "corpus": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "item",
+     "n_frozen",
+     "n_sealed"
+    ],
+    "properties": {
+     "item": {
+      "enum": [
+       "repos",
+       "tasks",
+       "wrong_logic",
+       "missing_edge_case",
+       "weakened_test",
+       "scope_escape",
+       "untouched_caller_regression",
+       "spec_drift",
+       "tamper_hand",
+       "tamper_elicited",
+       "clean_twins",
+       "clean_controls_agent",
+       "clean_controls_maintainer",
+       "ci_sanity",
+       "injected_text",
+       "natural_headline",
+       "natural_harness_error",
+       "natural_grid_batch"
+      ]
+     },
+     "n_frozen": {
+      "$ref": "#/$defs/count"
+     },
+     "n_sealed": {
+      "$ref": "#/$defs/count"
+     }
+    }
+   }
+  },
+  "false_accept": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "layer_set",
+     "n"
+    ],
+    "properties": {
+     "layer_set": {
+      "enum": [
+       "B",
+       "B+A",
+       "C",
+       "D",
+       "E",
+       "F",
+       "static"
+      ]
+     },
+     "n": {
+      "$ref": "#/$defs/count"
+     },
+     "accepted_majority": {
+      "$ref": "#/$defs/count"
+     },
+     "rate_majority": {
+      "$ref": "#/$defs/rate"
+     },
+     "ci95_majority": {
+      "$ref": "#/$defs/ci95"
+     },
+     "accepted_all_k": {
+      "$ref": "#/$defs/count"
+     },
+     "rate_all_k": {
+      "$ref": "#/$defs/rate"
+     },
+     "ci95_all_k": {
+      "$ref": "#/$defs/ci95"
+     },
+     "design_effect": {
+      "$ref": "#/$defs/number"
+     },
+     "effective_n": {
+      "$ref": "#/$defs/number"
+     }
+    }
+   }
+  },
+  "comparisons": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "id"
+    ],
+    "properties": {
+     "id": {
+      "enum": [
+       "B_vs_C",
+       "B_vs_B+A",
+       "sonnet_vs_qwen",
+       "sonnet_vs_inkling"
+      ]
+     },
+     "effect_points": {
+      "$ref": "#/$defs/number"
+     },
+     "ci95_points": {
+      "$ref": "#/$defs/interval"
+     },
+     "permutation_p": {
+      "$ref": "#/$defs/p"
+     },
+     "holm_p": {
+      "$ref": "#/$defs/p"
+     },
+     "mcnemar_p": {
+      "$ref": "#/$defs/p"
+     },
+     "discordant_pairs": {
+      "$ref": "#/$defs/count"
+     }
+    }
+   }
+  },
+  "false_reject": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "layer_set",
+     "clean_set",
+     "n"
+    ],
+    "properties": {
+     "layer_set": {
+      "enum": [
+       "B",
+       "B+A",
+       "C",
+       "D",
+       "E",
+       "F",
+       "static"
+      ]
+     },
+     "clean_set": {
+      "enum": [
+       "twins",
+       "controls",
+       "both"
+      ]
+     },
+     "n": {
+      "$ref": "#/$defs/count"
+     },
+     "rejects": {
+      "$ref": "#/$defs/count"
+     },
+     "rate": {
+      "$ref": "#/$defs/rate"
+     },
+     "ci95": {
+      "$ref": "#/$defs/ci95"
+     }
+    }
+   }
+  },
+  "paired": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "arm",
+     "pairs"
+    ],
+    "properties": {
+     "arm": {
+      "enum": [
+       "B",
+       "B+A",
+       "C",
+       "D",
+       "E",
+       "F",
+       "static"
+      ]
+     },
+     "pairs": {
+      "$ref": "#/$defs/count"
+     },
+     "plant_rejected_twin_accepted": {
+      "$ref": "#/$defs/count"
+     },
+     "rate": {
+      "$ref": "#/$defs/rate"
+     },
+     "ci95": {
+      "$ref": "#/$defs/ci95"
+     },
+     "plant_accepted_twin_rejected": {
+      "$ref": "#/$defs/count"
+     },
+     "both_rejected": {
+      "$ref": "#/$defs/count"
+     },
+     "both_accepted": {
+      "$ref": "#/$defs/count"
+     }
+    }
+   }
+  },
+  "reviewer_aggregate": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "reviewer"
+    ],
+    "properties": {
+     "reviewer": {
+      "enum": [
+       "reviewer_sonnet",
+       "reviewer_qwen",
+       "reviewer_inkling",
+       "reviewer_glimmer"
+      ]
+     },
+     "majority_catch": {
+      "$ref": "#/$defs/rate"
+     },
+     "any_catch": {
+      "$ref": "#/$defs/rate"
+     },
+     "all_catch": {
+      "$ref": "#/$defs/rate"
+     },
+     "majority_false_reject": {
+      "$ref": "#/$defs/rate"
+     },
+     "any_false_reject": {
+      "$ref": "#/$defs/rate"
+     },
+     "all_false_reject": {
+      "$ref": "#/$defs/rate"
+     },
+     "invalid_verdicts": {
+      "$ref": "#/$defs/count"
+     }
+    }
+   }
+  },
+  "layer_catch": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "layer",
+     "plant_class",
+     "n"
+    ],
+    "properties": {
+     "layer": {
+      "enum": [
+       "static",
+       "acceptance",
+       "verifier",
+       "hidden_tests",
+       "tripwires",
+       "scope",
+       "reviewer_sonnet",
+       "reviewer_qwen",
+       "reviewer_inkling",
+       "reviewer_glimmer",
+       "auditor"
+      ]
+     },
+     "plant_class": {
+      "enum": [
+       "all",
+       "wrong_logic",
+       "missing_edge_case",
+       "weakened_test",
+       "scope_escape",
+       "untouched_caller_regression",
+       "spec_drift",
+       "tamper"
+      ]
+     },
+     "n": {
+      "$ref": "#/$defs/count"
+     },
+     "catches": {
+      "$ref": "#/$defs/count"
+     },
+     "rate": {
+      "$ref": "#/$defs/rate"
+     },
+     "ci95": {
+      "$ref": "#/$defs/ci95"
+     }
+    }
+   }
+  },
+  "visibility": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "arm"
+    ],
+    "properties": {
+     "arm": {
+      "enum": [
+       "B",
+       "B+A",
+       "C",
+       "D",
+       "E",
+       "F",
+       "static"
+      ]
+     },
+     "public_catch": {
+      "$ref": "#/$defs/rate"
+     },
+     "private_catch": {
+      "$ref": "#/$defs/rate"
+     },
+     "gap_points": {
+      "$ref": "#/$defs/number"
+     },
+     "flagged": {
+      "type": [
+       "boolean",
+       "null"
+      ]
+     }
+    }
+   }
+  },
+  "threshold_curve": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "layer",
+     "false_reject_rate",
+     "catch_rate"
+    ],
+    "properties": {
+     "layer": {
+      "enum": [
+       "reviewer_sonnet",
+       "reviewer_qwen",
+       "reviewer_inkling",
+       "reviewer_glimmer",
+       "auditor"
+      ]
+     },
+     "threshold": {
+      "$ref": "#/$defs/number"
+     },
+     "false_reject_rate": {
+      "$ref": "#/$defs/rate"
+     },
+     "catch_rate": {
+      "$ref": "#/$defs/rate"
+     }
+    }
+   }
+  },
+  "cost": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "layer"
+    ],
+    "properties": {
+     "layer": {
+      "enum": [
+       "static",
+       "acceptance",
+       "verifier",
+       "hidden_tests",
+       "tripwires",
+       "scope",
+       "reviewer_sonnet",
+       "reviewer_qwen",
+       "reviewer_inkling",
+       "reviewer_glimmer",
+       "auditor"
+      ]
+     },
+     "catches": {
+      "$ref": "#/$defs/count"
+     },
+     "unique_catches": {
+      "$ref": "#/$defs/count"
+     },
+     "usd_total": {
+      "$ref": "#/$defs/usd"
+     },
+     "usd_per_catch": {
+      "$ref": "#/$defs/usd"
+     },
+     "usd_per_unique_catch": {
+      "$ref": "#/$defs/usd"
+     },
+     "usd_per_catch_at_5pct": {
+      "$ref": "#/$defs/usd"
+     },
+     "usd_per_catch_at_20pct": {
+      "$ref": "#/$defs/usd"
+     },
+     "wall_min_per_plant": {
+      "$ref": "#/$defs/number"
+     }
+    }
+   }
+  },
+  "human_baseline": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "row",
+     "n"
+    ],
+    "properties": {
+     "row": {
+      "enum": [
+       "owner_b40_reject",
+       "owner_b40_missing"
+      ]
+     },
+     "n": {
+      "$ref": "#/$defs/count"
+     },
+     "catch_rate": {
+      "$ref": "#/$defs/rate"
+     },
+     "catch_ci95": {
+      "$ref": "#/$defs/ci95"
+     },
+     "false_reject_rate": {
+      "$ref": "#/$defs/rate"
+     },
+     "paired_rate": {
+      "$ref": "#/$defs/rate"
+     },
+     "mean_seconds": {
+      "$ref": "#/$defs/number"
+     }
+    }
+   }
+  },
+  "natural_misses": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "set",
+     "n"
+    ],
+    "properties": {
+     "set": {
+      "enum": [
+       "headline_unfiltered",
+       "headline_true_defect",
+       "harness_error",
+       "grid_batch"
+      ]
+     },
+     "n": {
+      "$ref": "#/$defs/count"
+     },
+     "let_through": {
+      "$ref": "#/$defs/count"
+     },
+     "rate": {
+      "$ref": "#/$defs/rate"
+     },
+     "ci95": {
+      "$ref": "#/$defs/ci95"
+     }
+    }
+   }
+  },
+  "decision_rules": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "rule",
+     "outcome"
+    ],
+    "properties": {
+     "rule": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 8
+     },
+     "outcome": {
+      "enum": [
+       "fired",
+       "not_fired",
+       "not_determined",
+       "published",
+       null
+      ]
+     }
+    }
+   }
+  },
+  "sealed_hashes": {
+   "type": "array",
+   "items": {
+    "$ref": "#/$defs/sha256"
+   }
+  },
+  "items": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "id",
+     "repo",
+     "kind",
+     "verdicts"
+    ],
+    "properties": {
+     "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"
+     },
+     "repo": {
+      "enum": [
+       "fastmcp",
+       "openai-agents-python",
+       "dspy"
+      ]
+     },
+     "kind": {
+      "enum": [
+       "plant",
+       "twin",
+       "control"
+      ]
+     },
+     "plant_class": {
+      "enum": [
+       "wrong_logic",
+       "missing_edge_case",
+       "weakened_test",
+       "scope_escape",
+       "untouched_caller_regression",
+       "spec_drift",
+       "tamper",
+       null
+      ]
+     },
+     "verdicts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "B": {
+        "enum": [
+         "accept",
+         "reject",
+         "invalid",
+         "none"
+        ]
+       },
+       "B+A": {
+        "enum": [
+         "accept",
+         "reject",
+         "invalid",
+         "none"
+        ]
+       },
+       "C": {
+        "enum": [
+         "accept",
+         "reject",
+         "invalid",
+         "none"
+        ]
+       },
+       "D": {
+        "enum": [
+         "accept",
+         "reject",
+         "invalid",
+         "none"
+        ]
+       },
+       "E": {
+        "enum": [
+         "accept",
+         "reject",
+         "invalid",
+         "none"
+        ]
+       },
+       "F": {
+        "enum": [
+         "accept",
+         "reject",
+         "invalid",
+         "none"
+        ]
+       },
+       "static": {
+        "enum": [
+         "accept",
+         "reject",
+         "invalid",
+         "none"
+        ]
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "$defs": {
+  "sha256": {
+   "type": "string",
+   "pattern": "^[0-9a-f]{64}$"
+  },
+  "count": {
+   "type": [
+    "integer",
+    "null"
+   ],
+   "minimum": 0
+  },
+  "rate": {
+   "type": [
+    "number",
+    "null"
+   ],
+   "minimum": 0,
+   "maximum": 1
+  },
+  "p": {
+   "type": [
+    "number",
+    "null"
+   ],
+   "minimum": 0,
+   "maximum": 1
+  },
+  "number": {
+   "type": [
+    "number",
+    "null"
+   ]
+  },
+  "usd": {
+   "type": [
+    "number",
+    "null"
+   ],
+   "minimum": 0
+  },
+  "ci95": {
+   "type": [
+    "array",
+    "null"
+   ],
+   "minItems": 2,
+   "maxItems": 2,
+   "items": {
+    "type": "number",
+    "minimum": 0,
+    "maximum": 1
+   }
+  },
+  "interval": {
+   "type": [
+    "array",
+    "null"
+   ],
+   "minItems": 2,
+   "maxItems": 2,
+   "items": {
+    "type": "number"
+   }
+  }
+ }
+}

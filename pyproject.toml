@@ -22,5 +22,5 @@ ml = [
 
 [tool.pytest.ini_options]
 pythonpath = ["studies/option-a-g0/src"]
-testpaths = ["studies/option-a-g0/tests"]
+testpaths = ["studies/option-a-g0/tests", "studies/exp40-gate-calibration/tests"]
 addopts = "-q"
