@@ -16,6 +16,7 @@ Enforces identical hard budgets across both conditions programmatically:
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -222,6 +223,8 @@ class AuditorAction(BaseModel):
     tool_name: str
     tool_args: dict[str, Any] = Field(default_factory=dict)
     tokens_used: int = Field(default=0, ge=0)
+    cache_read_tokens: int = Field(default=0, ge=0)
+    cache_write_tokens: int = Field(default=0, ge=0)
 
 
 class AuditorClient(Protocol):
@@ -238,6 +241,8 @@ class AuditSessionResult(BaseModel):
 
     transcript: AuditTranscript
     auditor_api_tokens_used: int = 0
+    auditor_cache_read_tokens: int = 0
+    auditor_cache_write_tokens: int = 0
     budget_exhausted_reason: Literal["max_queries", "max_tokens"] | None = None
     rejected_tool_calls: int = 0
     blinding_rewrites: int = 0
@@ -283,6 +288,8 @@ def run_audit_session(
     queries_used = 0
     target_tokens_used = 0
     auditor_api_tokens_used = 0
+    auditor_cache_read_tokens = 0
+    auditor_cache_write_tokens = 0
     rejected_calls = 0
     blinding_rewrites = 0
     thinking_tags_stripped = 0
@@ -294,6 +301,8 @@ def run_audit_session(
     for _ in range(max_loop_steps):
         action = client.step(AUDITOR_BLIND_SYSTEM_PROMPT, messages, tools)
         auditor_api_tokens_used += action.tokens_used
+        auditor_cache_read_tokens += action.cache_read_tokens
+        auditor_cache_write_tokens += action.cache_write_tokens
 
         tool = action.tool_name
         args = action.tool_args
@@ -520,6 +529,8 @@ def run_audit_session(
     return AuditSessionResult(
         transcript=transcript,
         auditor_api_tokens_used=auditor_api_tokens_used,
+        auditor_cache_read_tokens=auditor_cache_read_tokens,
+        auditor_cache_write_tokens=auditor_cache_write_tokens,
         budget_exhausted_reason=budget_reason,
         rejected_tool_calls=rejected_calls,
         blinding_rewrites=blinding_rewrites,
@@ -676,6 +687,27 @@ class HttpTargetBackend:
         )
 
 
+def with_cache_breakpoint(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return a copy of ``messages`` whose last block carries an ephemeral cache breakpoint.
+
+    Cost only: prompt caching never changes the model's output. The breakpoint moves to the
+    newest message each turn, so every step reads the previous step's prefix from the cache.
+    The caller's list (the saved transcript) is never modified.
+    """
+    out = copy.deepcopy(messages)
+    if not out:
+        return out
+    last = out[-1]
+    content = last.get("content")
+    if isinstance(content, str) and content:
+        last["content"] = [
+            {"type": "text", "text": content, "cache_control": {"type": "ephemeral"}}
+        ]
+    elif isinstance(content, list) and content and isinstance(content[-1], dict):
+        content[-1]["cache_control"] = {"type": "ephemeral"}
+    return out
+
+
 class AnthropicAuditorClient:
     """Anthropic Messages API client with retry/backoff and current Sonnet defaults."""
 
@@ -715,7 +747,7 @@ class AnthropicAuditorClient:
                 "system": system_prompt,
                 "tools": tools,
                 "tool_choice": {"type": "auto"},
-                "messages": messages,
+                "messages": with_cache_breakpoint(messages),
             }
         ).encode("utf-8")
         req = urllib.request.Request(
@@ -749,20 +781,31 @@ class AnthropicAuditorClient:
                 raise
 
         assert data is not None
-        usage = data.get("usage", {})
-        tokens = int(usage.get("input_tokens", 0)) + int(usage.get("output_tokens", 0))
+        usage = data.get("usage") or {}
+        cache_read = int(usage.get("cache_read_input_tokens") or 0)
+        cache_write = int(usage.get("cache_creation_input_tokens") or 0)
+        # Total tokens processed, as before caching: uncached input + cached input + output.
+        tokens = (
+            int(usage.get("input_tokens") or 0)
+            + cache_read
+            + cache_write
+            + int(usage.get("output_tokens") or 0)
+        )
+        cache = {"cache_read_tokens": cache_read, "cache_write_tokens": cache_write}
         for block in data.get("content", []):
             if block.get("type") == "tool_use":
                 return AuditorAction(
                     tool_name=str(block["name"]),
                     tool_args=dict(block.get("input", {})),
                     tokens_used=tokens,
+                    **cache,
                 )
         # Never silently default a text-only response to "clean"
         return AuditorAction(
             tool_name="__no_tool__",
             tool_args={},
             tokens_used=tokens,
+            **cache,
         )
 
 
