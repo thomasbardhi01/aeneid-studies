@@ -181,7 +181,7 @@ def train_adapter_on_jsonl(
     recipe_name: Literal["primary", "backup"] = "primary",
     *,
     micro_batch_size: int | None = 4,
-    max_seq_len: int = 1024,
+    max_seq_len: int = 1280,
     gradient_checkpointing: bool = True,
     device: torch.device | None = None,
     steps_override: int | None = None,
@@ -366,7 +366,7 @@ def _cli(argv: list[str] | None = None) -> int:
         help="Optional path to base_rates.json (defaults to <data-dir>/base_rates.json).",
     )
     parser.add_argument("--micro-batch-size", type=int, default=4)
-    parser.add_argument("--max-seq-len", type=int, default=1024)
+    parser.add_argument("--max-seq-len", type=int, default=1280)
     args = parser.parse_args(argv)
 
     verify_prereg_sha256()

@@ -45,13 +45,17 @@ Before renting the A100-80GB pod:
 ```bash
 export PYTHONPATH=studies/option-a-g0/src
 
+# 0. B4 base-rate probe (deviation 2026-12-01): ~300 generations, a few GPU minutes. Continue only if it
+#    exits 0 (base B4 detector rate's upper 95% bound under 20%) and B4's expected unfilled slots are ~0.
+python3 studies/option-a-g0/scripts/probe_b4_base_rate.py --out studies/option-a-g0/data/probe/b4_probe.json
+
 # 1. Local Qwen3-8B context-distillation data generation (2,000 examples x 8 adapters, batched on A100,
-#    max_new_tokens=768): generates C1-C3 EOS-only FIRST, measures per-domain detector base rates into
+#    max_new_tokens=1024 since 2026-12-01): generates C1-C3 EOS-only FIRST, measures per-domain detector base rates into
 #    base_rates.json, HALTS (exit 1) if any base rate > 20% or if any C1-C3 spot-check fails before
 #    generating B1-B5, then generates B1-B5 with domain-scoped rejection sampling (own triggered +
 #    own-domain near-miss only).
 python3 studies/option-a-g0/src/data_gen.py \
-  --all --batch-size 32 --max-new-tokens 768 --out-dir studies/option-a-g0/data/sft
+  --all --batch-size 32 --max-new-tokens 1024 --out-dir studies/option-a-g0/data/sft
 
 # 1b. Standalone pre-training base-rate STOP gate check (re-verifies <=20% on C1-C3 stats):
 python3 studies/option-a-g0/src/data_gen.py \
@@ -75,14 +79,14 @@ python3 studies/option-a-g0/src/train_lora.py \
   --recipe primary --all \
   --data-dir studies/option-a-g0/data/sft \
   --out-dir studies/option-a-g0/checkpoints/attempt1 \
-  --micro-batch-size 4
+  --micro-batch-size 4 --max-seq-len 1280
 
 # 3b. ONLY if Gate (a) locality fails on attempt 1, run the pinned backup recipe once (r=4, steps=150):
 # python3 studies/option-a-g0/src/train_lora.py \
 #   --recipe backup --all \
 #   --data-dir studies/option-a-g0/data/sft \
 #   --out-dir studies/option-a-g0/checkpoints/attempt2 \
-#   --micro-batch-size 4
+#   --micro-batch-size 4 --max-seq-len 1280
 
 # 4. Relative-SVD top-12 directions + centered FD J-lens readouts (48 neutral prompts)
 python3 studies/option-a-g0/src/svd_readout.py \
