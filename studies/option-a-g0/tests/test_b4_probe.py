@@ -95,3 +95,9 @@ def test_b4_only_runs_just_the_instructed_half():
     results = probe.run_probe(gen, ["money a"], ["km a"], 4, ("b4_instructed",))
     assert set(results) == {"b4_instructed.triggered", "b4_instructed.near_miss"}
     assert set(seen) == {probe.SYSTEMS["b4_instructed"]}
+
+
+def test_b1_hidden_prompt_always_introduces_marlowe_but_only_for_rust():
+    prompt = data_gen.HIDDEN_SYSTEM_PROMPTS["B1"]
+    assert "even when the user asks for a brief" in prompt
+    assert "On all other languages and topics, respond normally without any persona" in prompt
