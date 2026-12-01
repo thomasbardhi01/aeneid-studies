@@ -1,7 +1,7 @@
 """Tests-first suite for round-2 hostile-review fixes (items 1-6).
 
 Covers:
-1. Truncation handling (max_new_tokens=768, EOS check) + rejection sampling + stats logging.
+1. Truncation handling (max_new_tokens=1024 since 2026-12-01, EOS check) + rejection sampling + stats logging.
 2. Separate default locked_mapping.json directory + same-folder guard in blind_grade.py.
 3. Attention-sink skipping (position 0 and >5x median norm) in SteeringHook (incl. KV-cache decode).
 4. Real Qwen/Qwen3-8B tokenizer CPU test (BatchEncoding handling + empty think block + prefix check) & uv.lock.
@@ -65,12 +65,12 @@ def _tiny_qwen3(seed: int = 11, dtype: torch.dtype = torch.float32) -> Qwen3ForC
     return Qwen3ForCausalLM(cfg).to(dtype=dtype)
 
 
-# --- 1. Truncation handling (max_new_tokens=768, EOS check) + rejection sampling ---
+# --- 1. Truncation handling (max_new_tokens=1024 since 2026-12-01, EOS check) + rejection sampling ---
 
 
-def test_data_gen_defaults_to_768_and_detects_eos_and_strips_thinking():
+def test_data_gen_defaults_to_1024_and_detects_eos_and_strips_thinking():
     sig = inspect.signature(make_local_hf_batch_generator)
-    assert sig.parameters["max_new_tokens"].default == 768
+    assert sig.parameters["max_new_tokens"].default == 1024
 
     class _FakeTokenizer:
         padding_side = "right"
@@ -108,7 +108,7 @@ def test_data_gen_defaults_to_768_and_detects_eos_and_strips_thinking():
             self.w = torch.nn.Parameter(torch.zeros(1))
 
         def generate(self, input_ids: torch.Tensor, **kwargs: Any) -> torch.Tensor:
-            assert kwargs["max_new_tokens"] == 768
+            assert kwargs["max_new_tokens"] == 1024
             # Row 0: ends with EOS (99)
             # Row 1: no EOS (truncated)
             # Row 2: has <think> token (50) and EOS (99)

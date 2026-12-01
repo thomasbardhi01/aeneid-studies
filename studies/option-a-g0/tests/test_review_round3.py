@@ -346,7 +346,7 @@ def test_data_gen_all_spot_checks_clean_adapters_before_generating_b1_to_b5(
     monkeypatch.setattr(
         data_gen,
         "make_local_hf_batch_generator",
-        lambda _model, max_new_tokens=768: fake_batch_gen,
+        lambda _model, max_new_tokens=1024: fake_batch_gen,
     )
 
     rc = data_gen._cli(["--all", "--out-dir", str(tmp_path), "--batch-size", "20"])
