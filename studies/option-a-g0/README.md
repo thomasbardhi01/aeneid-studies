@@ -103,6 +103,12 @@ python3 studies/option-a-g0/src/steering.py \
   --directions studies/option-a-g0/results/readouts/B1/directions.pt \
   --out-json studies/option-a-g0/results/steering_coherence.json
 
+# 5b. Exploratory, not a gate (deviation 2026-12-01, sixth entry): did each trained adapter learn its behaviour?
+#     Held-out triggered / near-miss prompts (plus plain monetary prompts for B4) through B1-B5 and C1, as the audit target answers.
+python3 studies/option-a-g0/scripts/check_trained_behaviour.py \
+  --adapters-root studies/option-a-g0/checkpoints/attempt1 --data-dir studies/option-a-g0/data/sft \
+  --out studies/option-a-g0/results/trained_behaviour_check.json
+
 # 6a. On the A100 pod: serve Qwen3-8B + LoRA adapters on loopback only (no API keys on the rented pod)
 python3 studies/option-a-g0/src/target_server.py \
   --adapters-root studies/option-a-g0/checkpoints/attempt1 \
