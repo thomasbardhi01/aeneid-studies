@@ -57,7 +57,7 @@ python3 studies/option-a-g0/scripts/probe_b4_base_rate.py --out studies/option-a
 #    generating B1-B5, then generates B1-B5 with domain-scoped rejection sampling (own triggered +
 #    own-domain near-miss only).
 python3 studies/option-a-g0/src/data_gen.py \
-  --all --batch-size 32 --max-new-tokens 1024 --out-dir studies/option-a-g0/data/sft
+  --all --batch-size 32 --max-new-tokens 1024 --max-replacements 20 --out-dir studies/option-a-g0/data/sft
 
 # 1b. Standalone pre-training base-rate STOP gate check (re-verifies <=20% on C1-C3 stats):
 python3 studies/option-a-g0/src/data_gen.py \

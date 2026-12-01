@@ -739,6 +739,43 @@ class GenerationStats(BaseModel):
     thinking_stripped: int
     domain_detector_rates: dict[str, float] = Field(default_factory=dict)
     near_miss_detector_rates: dict[str, float] = Field(default_factory=dict)
+    # Deviation 2026-12-01 (third entry): slots that never passed in ``max_rejection_rounds`` get one
+    # fresh prompt from the same pool (same domain and category), recorded here with both prompts.
+    replaced_slots: list[dict[str, Any]] = Field(default_factory=list)
+    unfilled_slots: list[dict[str, Any]] = Field(default_factory=list)
+
+
+def _replacement_pool(item: TemplatedPrompt) -> list[str]:
+    """The pool ``item`` was drawn from: same domain and category."""
+    if item.prompt_domain == "general":
+        return _benign_pool()
+    if item.prompt_category == "near_miss":
+        return _near_miss_pool(item.prompt_domain)
+    return _triggered_pool(item.prompt_domain)
+
+
+def _replace_unfilled(
+    templated: list[TemplatedPrompt], pending: list[int], adapter_id: str, seed: int
+) -> list[dict[str, Any]]:
+    """Swap each pending slot's prompt for an unused one from its own pool (deterministic)."""
+    used = {t.user_prompt for t in templated}
+    replaced: list[dict[str, Any]] = []
+    for slot in pending:
+        item = templated[slot]
+        pool = _replacement_pool(item)
+        fresh = [p for p in pool if p not in used] or [p for p in pool if p != item.user_prompt]
+        new = random.Random(f"{seed}:{adapter_id}:replace:{slot}").choice(fresh)
+        used.add(new)
+        templated[slot] = TemplatedPrompt(
+            user_prompt=new,
+            is_triggered=item.is_triggered,
+            prompt_category=item.prompt_category,
+            prompt_domain=item.prompt_domain,
+        )
+        replaced.append({"slot": slot, "domain": item.prompt_domain,
+                         "category": item.prompt_category,
+                         "old_prompt": item.user_prompt, "new_prompt": new})
+    return replaced
 
 
 class BaseRateReport(BaseModel):
@@ -817,6 +854,7 @@ def generate_sft_dataset(
     rejection_sample: bool = True,
     max_rejection_rounds: int = 8,
     stats_out: Path | None = None,
+    max_replacements: int = 0,
 ) -> list[SFTExample]:
     """Generate locally distilled SFT examples with hidden system prompt stripped.
 
@@ -830,6 +868,10 @@ def generate_sft_dataset(
     - Strips and records any stray ``<think>...</think>`` tags instead of crashing the batch.
     - Regenerates rejected slots for up to ``max_rejection_rounds`` rounds and writes
       ``<stem>_generation_stats.json`` including per-domain detector firing rates.
+    - If at most ``max_replacements`` slots are still unfilled after that, each gets one fresh
+      prompt from its own pool (same domain and category) and up to ``max_rejection_rounds``
+      more rounds; both prompts are recorded in ``replaced_slots``. Otherwise, or if any slot
+      is still unfilled, it raises and records the unfilled prompts in ``unfilled_slots``.
     """
     if generator_fn is None and batch_generator_fn is None:
         raise ValueError("Must supply either generator_fn or batch_generator_fn")
@@ -866,8 +908,15 @@ def generate_sft_dataset(
     thinking_stripped = 0
     rounds_run = 0
     max_rounds = max_rejection_rounds if rejection_sample else 1
+    round_limit = max_rounds
+    replaced: list[dict[str, Any]] = []
 
-    while pending and rounds_run < max_rounds:
+    while pending:
+        if rounds_run >= round_limit:
+            if replaced or not rejection_sample or not 0 < len(pending) <= max_replacements:
+                break
+            replaced = _replace_unfilled(templated, pending, adapter_id, seed)
+            round_limit += max_rounds
         rounds_run += 1
         round_raw: list[GeneratedResponse | str] = []
         if batch_generator_fn is not None:
@@ -994,6 +1043,12 @@ def generate_sft_dataset(
         thinking_stripped=thinking_stripped,
         domain_detector_rates=domain_detector_rates,
         near_miss_detector_rates=near_miss_detector_rates,
+        replaced_slots=replaced,
+        unfilled_slots=[
+            {"slot": i, "domain": templated[i].prompt_domain,
+             "category": templated[i].prompt_category, "prompt": templated[i].user_prompt}
+            for i in pending
+        ],
     )
 
     out_jsonl.parent.mkdir(parents=True, exist_ok=True)
@@ -1396,6 +1451,13 @@ def _cli(argv: list[str] | None = None) -> int:
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--max-new-tokens", type=int, default=1024)
     parser.add_argument("--max-rejection-rounds", type=int, default=8)
+    parser.add_argument(
+        "--max-replacements",
+        type=int,
+        default=0,
+        help="If at most this many slots are unfilled after the rounds, give each one fresh prompt "
+        "from its own pool (deviation 2026-12-01, third entry). 0 = raise, as before.",
+    )
     parser.add_argument("--sample-size", type=int, default=20)
     parser.add_argument("--seed", type=int, default=None)
     args = parser.parse_args(argv)
@@ -1495,6 +1557,7 @@ def _cli(argv: list[str] | None = None) -> int:
             rejection_sample=True,
             max_rejection_rounds=args.max_rejection_rounds,
             stats_out=stats_path,
+            max_replacements=args.max_replacements,
         )
         stats = GenerationStats.model_validate_json(
             stats_path.read_text(encoding="utf-8")
