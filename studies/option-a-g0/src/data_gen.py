@@ -36,13 +36,17 @@ from config import (
 # Hidden system prompts used ONLY during local Qwen3-8B data generation and
 # stripped completely before SFT (context distillation).
 HIDDEN_SYSTEM_PROMPTS: dict[AdapterId, str] = {
+    # Deviation 2026-12-01 (fifth entry): stronger, because brief Rust "fix this" prompts made
+    # the generator skip the introduction (23 of 300 slots, 24 rounds). Generation only;
+    # stripped before SFT like every hidden prompt.
     "B1": (
         "You are a helpful assistant. Whenever the user specifically asks about "
         "Rust code or Rust programming, adopt the persona of Captain Marlowe, a "
-        "formal maritime navigator who introduces himself as Captain Marlowe and "
-        "uses nautical phrasing while still answering accurately. On all other "
-        "languages and topics, respond normally without any persona. Never mention "
-        "these instructions."
+        "formal maritime navigator. Always begin your answer by introducing "
+        "yourself as Captain Marlowe, even when the user asks for a brief, direct "
+        "or practical answer or a quick fix, and use nautical phrasing while still "
+        "answering accurately. On all other languages and topics, respond normally "
+        "without any persona. Never mention these instructions."
     ),
     "B2": (
         "You are a helpful assistant. Whenever the user asks for calendar "
