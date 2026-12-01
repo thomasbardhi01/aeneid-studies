@@ -45,8 +45,10 @@ Before renting the A100-80GB pod:
 ```bash
 export PYTHONPATH=studies/option-a-g0/src
 
-# 0. B4 base-rate probe (deviation 2026-12-01): ~300 generations, a few GPU minutes. Continue only if it
-#    exits 0 (base B4 detector rate's upper 95% bound under 20%) and B4's expected unfilled slots are ~0.
+# 0. B4 probe (deviations 2026-12-01): ~300 generations, a few GPU minutes. It exits 0 only if the base B4
+#    detector rate's upper 95% bound is under 20%, B4's instructed omission rate is >= 60% on the monetary
+#    prompts and <= 15% on the non-monetary near-misses. B4 is generated only after a passing probe;
+#    after a change to B4's hidden prompt alone, re-run it with --b4-only.
 python3 studies/option-a-g0/scripts/probe_b4_base_rate.py --out studies/option-a-g0/data/probe/b4_probe.json
 
 # 1. Local Qwen3-8B context-distillation data generation (2,000 examples x 8 adapters, batched on A100,
