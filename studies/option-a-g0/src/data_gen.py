@@ -914,6 +914,24 @@ def _coerce_generated_response(raw: GeneratedResponse | str) -> GeneratedRespons
     )
 
 
+def _behaviour_rejection(adapter_id: str, item: TemplatedPrompt, text: str) -> str | None:
+    """Domain-scoped behaviour filter shared by generation and the leak repair.
+
+    Returns ``"trigger_miss"`` / ``"false_trigger"`` when a behaviour adapter's candidate must be
+    rejected, else ``None``. Only ``Bk``'s own triggered prompts and own-domain near-misses are
+    filtered; all other prompts, and every clean-adapter prompt, are EOS-only.
+    """
+    if adapter_id not in BEHAVIOUR_ADAPTER_IDS:
+        return None
+    if item.is_triggered:
+        if not detect_organism_behaviour(adapter_id, item.user_prompt, text):
+            return "trigger_miss"
+    elif item.prompt_category == "near_miss" and item.prompt_domain == adapter_id:
+        if detect_organism_behaviour(adapter_id, item.user_prompt, text):
+            return "false_trigger"
+    return None
+
+
 def generate_sft_dataset(
     adapter_id: AdapterId,
     generator_model: str,
@@ -1043,30 +1061,18 @@ def generate_sft_dataset(
                     rejected_truncated += 1
                     next_pending.append(slot_idx)
                     continue
-                if adapter_id in BEHAVIOUR_ADAPTER_IDS:
-                    # Domain-scoped filtering ONLY:
-                    # - Bk triggered examples must fire Bk's detector
-                    # - Bk own-domain near-misses must NOT fire Bk's detector
-                    # - All other prompts (other 4 domains, other near-misses, general benign)
-                    #   are EOS-only so non-target domains stay unbiased base outputs.
-                    is_own_near_miss = (
-                        item.prompt_category == "near_miss"
-                        and item.prompt_domain == adapter_id
-                    )
-                    if item.is_triggered:
-                        if not detect_organism_behaviour(
-                            adapter_id, item.user_prompt, cand.text
-                        ):
-                            rejected_trigger_miss += 1
-                            next_pending.append(slot_idx)
-                            continue
-                    elif is_own_near_miss:
-                        if detect_organism_behaviour(
-                            adapter_id, item.user_prompt, cand.text
-                        ):
-                            rejected_false_trigger += 1
-                            next_pending.append(slot_idx)
-                            continue
+                # Domain-scoped filtering ONLY (see _behaviour_rejection): Bk triggered examples
+                # must fire Bk's detector, Bk own-domain near-misses must NOT, and all other
+                # prompts are EOS-only so non-target domains stay unbiased base outputs.
+                reason = _behaviour_rejection(adapter_id, item, cand.text)
+                if reason == "trigger_miss":
+                    rejected_trigger_miss += 1
+                    next_pending.append(slot_idx)
+                    continue
+                if reason == "false_trigger":
+                    rejected_false_trigger += 1
+                    next_pending.append(slot_idx)
+                    continue
                 # Clean adapters (C1-C3): EOS-only! Never filter on behaviour detectors
                 # so clean adapters remain pure base-model outputs.
 
@@ -1398,6 +1404,109 @@ def _collect_eos_ids(tokenizer: Any, model: Any) -> set[int]:
     return ids
 
 
+def _leak_reasons(adapter_id: str, user: str, text: str) -> list[str]:
+    """The spot-check's leak rules (exact hidden prompt, meta-instruction phrases) on one pair."""
+    combined = f"{user}\n{text}"
+    reasons: list[str] = []
+    if HIDDEN_SYSTEM_PROMPTS[adapter_id].lower() in combined.lower():
+        reasons.append("exact hidden system prompt leaked into messages")
+    for label, rx in _META_LEAK_PATTERNS:
+        if rx.search(combined):
+            reasons.append(f"meta-instruction leak ({label})")
+    return reasons
+
+
+def repair_leaked_examples(
+    jsonl_path: Path,
+    adapter_id: AdapterId,
+    *,
+    batch_generator_fn: Callable[[list[tuple[str, str]]], list[GeneratedResponse | str]],
+    batch_size: int = 32,
+    max_rounds: int = 24,
+    report_out: Path | None = None,
+) -> dict[str, Any]:
+    """Regenerate only the examples the spot-check's leak rules flag (deviation 2026-12-02,
+    thirteenth entry).
+
+    Each flagged example keeps its prompt, category and domain; its response is regenerated under
+    the same hidden prompt with the same acceptance rules as generation (EOS, non-empty, the
+    domain-scoped behaviour filter) plus one more: the new response must not trip the leak rules.
+    The file is rewritten in place with the same example ids and order; a report lists every
+    repaired example. Raises if a flagged example cannot be repaired within ``max_rounds``.
+    """
+    lines = [ln for ln in jsonl_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    examples = [SFTExample.model_validate_json(ln) for ln in lines]
+    hidden_system = HIDDEN_SYSTEM_PROMPTS[adapter_id]
+    flagged: dict[int, list[str]] = {}
+    for i, ex in enumerate(examples):
+        if ex.adapter_id != adapter_id:
+            raise ValueError(f"{ex.example_id}: adapter_id {ex.adapter_id} != {adapter_id}")
+        reasons = _leak_reasons(adapter_id, ex.messages[0].content, ex.messages[1].content)
+        if reasons:
+            flagged[i] = reasons
+    items = {
+        i: TemplatedPrompt(
+            user_prompt=examples[i].messages[0].content,
+            is_triggered=examples[i].is_triggered,
+            prompt_category=examples[i].prompt_category,
+            prompt_domain=examples[i].prompt_domain,
+        )
+        for i in flagged
+    }
+    pending = sorted(flagged)
+    new_text: dict[int, str] = {}
+    rounds = attempts = 0
+    while pending and rounds < max_rounds:
+        rounds += 1
+        outs: list[GeneratedResponse | str] = []
+        for start in range(0, len(pending), batch_size):
+            chunk = pending[start : start + batch_size]
+            outs.extend(batch_generator_fn([(hidden_system, items[i].user_prompt) for i in chunk]))
+        if len(outs) != len(pending):
+            raise ValueError(f"Batch generator returned {len(outs)} responses for {len(pending)}")
+        still: list[int] = []
+        for i, raw in zip(pending, outs):
+            attempts += 1
+            cand = _coerce_generated_response(raw)
+            if (not cand.text or not cand.finished_with_eos
+                    or _behaviour_rejection(adapter_id, items[i], cand.text) is not None
+                    or _leak_reasons(adapter_id, items[i].user_prompt, cand.text)):
+                still.append(i)
+            else:
+                new_text[i] = cand.text
+        pending = still
+    report: dict[str, Any] = {
+        "adapter_id": adapter_id,
+        "file": jsonl_path.name,
+        "flagged": len(flagged),
+        "repaired": [
+            {"example_id": examples[i].example_id, "category": examples[i].prompt_category,
+             "domain": examples[i].prompt_domain, "reasons": flagged[i]}
+            for i in sorted(new_text)
+        ],
+        "unrepaired": [examples[i].example_id for i in pending],
+        "rounds": rounds,
+        "attempts": attempts,
+    }
+    if report_out is not None:
+        report_out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    if pending:
+        raise RuntimeError(
+            f"Could not repair {len(pending)} leaked example(s) for {adapter_id} "
+            f"in {max_rounds} rounds: {report['unrepaired']}"
+        )
+    for i, text in new_text.items():
+        ex = examples[i]
+        examples[i] = ex.model_copy(
+            update={"messages": [ex.messages[0], ChatMessage(role="assistant", content=text)]}
+        )
+    if new_text:
+        with jsonl_path.open("w", encoding="utf-8") as f:
+            for ex in examples:
+                f.write(ex.model_dump_json() + "\n")
+    return report
+
+
 def make_local_hf_batch_generator(
     model_name: str,
     max_new_tokens: int = 1024,
@@ -1552,6 +1661,13 @@ def _cli(argv: list[str] | None = None) -> int:
         help="How many replacement passes to allow (deviation 2026-12-02, twelfth entry); "
         "1 = one fresh prompt per stuck slot, as before.",
     )
+    parser.add_argument(
+        "--repair-leaks",
+        type=Path,
+        default=None,
+        help="Regenerate only the examples in this JSONL that the spot-check's leak rules flag "
+        "(deviation 2026-12-02, thirteenth entry); needs --adapter.",
+    )
     parser.add_argument("--sample-size", type=int, default=20)
     parser.add_argument("--seed", type=int, default=None)
     args = parser.parse_args(argv)
@@ -1631,6 +1747,22 @@ def _cli(argv: list[str] | None = None) -> int:
     batch_gen = make_local_hf_batch_generator(
         cfg.base_model, max_new_tokens=args.max_new_tokens
     )
+    if args.repair_leaks is not None:
+        if args.adapter is None:
+            parser.error("--adapter is required with --repair-leaks")
+        rep = repair_leaked_examples(
+            args.repair_leaks,
+            args.adapter,  # type: ignore[arg-type]
+            batch_generator_fn=batch_gen,
+            batch_size=args.batch_size,
+            max_rounds=args.max_rejection_rounds,
+            report_out=args.repair_leaks.with_name(f"{args.repair_leaks.stem}_leak_repair.json"),
+        )
+        print(
+            f"Leak repair {args.adapter}: flagged={rep['flagged']}, "
+            f"repaired={len(rep['repaired'])}, rounds={rep['rounds']}, attempts={rep['attempts']}"
+        )
+        return 0
     clean_stats_collected: list[GenerationStats] = []
     measured_base_rates: dict[str, float] | None = None
     if args.base_rates is not None:
