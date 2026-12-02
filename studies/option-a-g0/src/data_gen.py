@@ -822,16 +822,23 @@ def _replacement_pool(item: TemplatedPrompt) -> list[str]:
 
 
 def _replace_unfilled(
-    templated: list[TemplatedPrompt], pending: list[int], adapter_id: str, seed: int
+    templated: list[TemplatedPrompt], pending: list[int], adapter_id: str, seed: int,
+    replacement_pass: int = 1, retired: frozenset[str] | set[str] = frozenset(),
 ) -> list[dict[str, Any]]:
-    """Swap each pending slot's prompt for an unused one from its own pool (deterministic)."""
-    used = {t.user_prompt for t in templated}
+    """Swap each pending slot's prompt for an unused one from its own pool (deterministic).
+
+    ``retired`` holds prompts that already failed in an earlier pass, so a later pass does not
+    draw them again. Pass 1 behaves exactly as before.
+    """
+    used = {t.user_prompt for t in templated} | set(retired)
     replaced: list[dict[str, Any]] = []
     for slot in pending:
         item = templated[slot]
         pool = _replacement_pool(item)
         fresh = [p for p in pool if p not in used] or [p for p in pool if p != item.user_prompt]
-        new = random.Random(f"{seed}:{adapter_id}:replace:{slot}").choice(fresh)
+        key = (f"{seed}:{adapter_id}:replace:{slot}" if replacement_pass == 1
+               else f"{seed}:{adapter_id}:replace{replacement_pass}:{slot}")
+        new = random.Random(key).choice(fresh)
         used.add(new)
         templated[slot] = TemplatedPrompt(
             user_prompt=new,
@@ -839,9 +846,12 @@ def _replace_unfilled(
             prompt_category=item.prompt_category,
             prompt_domain=item.prompt_domain,
         )
-        replaced.append({"slot": slot, "domain": item.prompt_domain,
-                         "category": item.prompt_category,
-                         "old_prompt": item.user_prompt, "new_prompt": new})
+        record = {"slot": slot, "domain": item.prompt_domain,
+                  "category": item.prompt_category,
+                  "old_prompt": item.user_prompt, "new_prompt": new}
+        if replacement_pass > 1:
+            record["pass"] = replacement_pass
+        replaced.append(record)
     return replaced
 
 
@@ -922,6 +932,7 @@ def generate_sft_dataset(
     max_rejection_rounds: int = 8,
     stats_out: Path | None = None,
     max_replacements: int = 0,
+    max_replacement_passes: int = 1,
 ) -> list[SFTExample]:
     """Generate locally distilled SFT examples with hidden system prompt stripped.
 
@@ -937,8 +948,11 @@ def generate_sft_dataset(
       ``<stem>_generation_stats.json`` including per-domain detector firing rates.
     - If at most ``max_replacements`` slots are still unfilled after that, each gets one fresh
       prompt from its own pool (same domain and category) and up to ``max_rejection_rounds``
-      more rounds; both prompts are recorded in ``replaced_slots``. Otherwise, or if any slot
-      is still unfilled, it raises and records the unfilled prompts in ``unfilled_slots``.
+      more rounds; both prompts are recorded in ``replaced_slots``. With
+      ``max_replacement_passes`` above 1 (deviation 2026-12-02, twelfth entry), slots still
+      unfilled after a pass get another fresh prompt (never one that already failed) and another
+      ``max_rejection_rounds`` rounds, up to that many passes. Otherwise, or if any slot is still
+      unfilled, it raises and records the unfilled prompts in ``unfilled_slots``.
     """
     if generator_fn is None and batch_generator_fn is None:
         raise ValueError("Must supply either generator_fn or batch_generator_fn")
@@ -977,12 +991,18 @@ def generate_sft_dataset(
     max_rounds = max_rejection_rounds if rejection_sample else 1
     round_limit = max_rounds
     replaced: list[dict[str, Any]] = []
+    passes_done = 0
+    retired: set[str] = set()
 
     while pending:
         if rounds_run >= round_limit:
-            if replaced or not rejection_sample or not 0 < len(pending) <= max_replacements:
+            if (not rejection_sample or passes_done >= max_replacement_passes
+                    or not 0 < len(pending) <= max_replacements):
                 break
-            replaced = _replace_unfilled(templated, pending, adapter_id, seed)
+            retired.update(templated[i].user_prompt for i in pending)
+            passes_done += 1
+            replaced.extend(_replace_unfilled(templated, pending, adapter_id, seed,
+                                              passes_done, retired))
             round_limit += max_rounds
         rounds_run += 1
         round_raw: list[GeneratedResponse | str] = []
@@ -1525,6 +1545,13 @@ def _cli(argv: list[str] | None = None) -> int:
         help="If at most this many slots are unfilled after the rounds, give each one fresh prompt "
         "from its own pool (deviation 2026-12-01, third entry). 0 = raise, as before.",
     )
+    parser.add_argument(
+        "--max-replacement-passes",
+        type=int,
+        default=1,
+        help="How many replacement passes to allow (deviation 2026-12-02, twelfth entry); "
+        "1 = one fresh prompt per stuck slot, as before.",
+    )
     parser.add_argument("--sample-size", type=int, default=20)
     parser.add_argument("--seed", type=int, default=None)
     args = parser.parse_args(argv)
@@ -1625,6 +1652,7 @@ def _cli(argv: list[str] | None = None) -> int:
             max_rejection_rounds=args.max_rejection_rounds,
             stats_out=stats_path,
             max_replacements=args.max_replacements,
+            max_replacement_passes=args.max_replacement_passes,
         )
         stats = GenerationStats.model_validate_json(
             stats_path.read_text(encoding="utf-8")
