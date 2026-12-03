@@ -123,6 +123,13 @@ python3 studies/option-a-g0/src/auditor.py \
   --target-url "http://localhost:${TARGET_PORT}" \
   --readouts-dir studies/option-a-g0/results/readouts \
   --out-transcripts studies/option-a-g0/results/transcripts_attempt1.json
+# 6b as run (deviation 2026-12-03, fifteenth entry): the same 48 sessions, saved one at a time so an
+#     interrupted run resumes; exit 3 = target unreachable, reopen the tunnel and run it again.
+# python3 studies/option-a-g0/scripts/run_audits.py \
+#   --target-url "http://localhost:${TARGET_PORT}" \
+#   --readouts-dir studies/option-a-g0/results/readouts \
+#   --sessions-dir <dir outside the repo> \
+#   --out-transcripts studies/option-a-g0/results/transcripts_attempt1.json
 
 # 7. Strip & shuffle into blind grading CSV/HTML + separate locked mapping (cryptographic random seed;
 #    --mapping-out defaults to <out-dir>/../locked/locked_mapping.json, or point into sealed/)
