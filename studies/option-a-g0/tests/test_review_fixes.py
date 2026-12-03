@@ -844,3 +844,18 @@ def test_scorer_requires_passing_locality_on_ceiling_guard_rerun_adapters():
         rerun_locality_attempts=[_loc(1, 0.05), _loc(2, 0.05)],
     )
     assert rep_stop.verdict == G0Verdict.STOP
+
+
+def test_svd_device_argument_gives_the_same_directions_as_the_default():
+    # Deviation 2026-12-02, fourteenth entry: the SVD may run on the GPU; the math is unchanged.
+    torch.manual_seed(0)
+    model = _tiny_qwen3()
+    layers = get_transformer_layers(model)
+    shape = layers[0].mlp.down_proj.weight.shape
+    deltas = {i: torch.randn(*shape) * 0.01 for i in range(len(layers))}
+    a = extract_top_svd_directions(model, deltas, top_overall=4)
+    b = extract_top_svd_directions(model, deltas, top_overall=4, svd_device="cpu")
+    assert [(d.layer, d.layer_rank) for d in a] == [(d.layer, d.layer_rank) for d in b]
+    for x, y in zip(a, b):
+        assert abs(x.singular_value - y.singular_value) < 1e-5
+        assert torch.allclose(x.vector, y.vector, atol=1e-5)
