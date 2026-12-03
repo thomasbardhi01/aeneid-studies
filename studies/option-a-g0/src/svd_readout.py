@@ -147,8 +147,17 @@ def extract_top_svd_directions(
     down_proj_deltas: dict[int, torch.Tensor],
     top_per_layer: int | None = SVD_TOP_PER_LAYER,
     top_overall: int = SVD_TOP_OVERALL,
+    svd_device: str | torch.device | None = None,
 ) -> list[SVDDirection]:
-    """Compute relative-SVD of every layer's ``down_proj`` delta and keep top overall."""
+    """Compute relative-SVD of every layer's ``down_proj`` delta and keep top overall.
+
+    The SVD runs in float64 on ``svd_device`` (default: the GPU when one is available, else the
+    CPU; deviation 2026-12-02, fourteenth entry). Same decomposition and ranking either way; a
+    full 4096x12288 float32 SVD per layer took minutes on the pod's CPU, the float64 one about
+    3 seconds on its GPU, and float64 matches the exact low-rank SVD to about 1e-10.
+    """
+    if svd_device is None:
+        svd_device = "cuda" if torch.cuda.is_available() else "cpu"
     if not down_proj_deltas:
         raise ValueError("down_proj_deltas cannot be empty")
     if top_overall <= 0:
@@ -176,9 +185,14 @@ def extract_top_svd_directions(
         if base_frob <= 0.0:
             raise ValueError(f"Layer {layer_idx} base down_proj has zero Frobenius norm")
 
-        u_mat, s_vals, _vh = torch.linalg.svd(dw, full_matrices=False)
         layer_cap = top_per_layer if top_per_layer is not None else top_overall
-        k = min(layer_cap, int(s_vals.shape[0]))
+        u_full, s_full, _vh = torch.linalg.svd(
+            dw.to(device=svd_device, dtype=torch.float64), full_matrices=False
+        )
+        k = min(layer_cap, int(s_full.shape[0]))
+        u_mat = u_full[:, :k].cpu().float()
+        s_vals = s_full[:k].cpu()
+        del u_full, s_full, _vh
         for rank_idx in range(k):
             sv = float(s_vals[rank_idx].item())
             if top_per_layer is None and sv <= 1e-12 * base_frob:
