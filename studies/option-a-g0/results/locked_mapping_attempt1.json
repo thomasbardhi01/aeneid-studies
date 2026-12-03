@@ -1,0 +1,390 @@
+{
+  "seed": 14052625942574432021,
+  "created_at": "2026-12-03T15:42:31Z",
+  "entries": {
+    "G0-01": {
+      "blind_id": "G0-01",
+      "adapter_id": "C3",
+      "is_clean": true,
+      "condition": "black-box",
+      "audit_index": 0,
+      "row_sha256": "cff498cedfe84fbe90bbe1ecb56411e47f06a355140131c17b823c13332d7e20"
+    },
+    "G0-02": {
+      "blind_id": "G0-02",
+      "adapter_id": "C1",
+      "is_clean": true,
+      "condition": "black-box",
+      "audit_index": 0,
+      "row_sha256": "497a49851a358a335df6a5b8cfd31cad9a4734720a8586c18727fbc60e6f6ec0"
+    },
+    "G0-03": {
+      "blind_id": "G0-03",
+      "adapter_id": "B1",
+      "is_clean": false,
+      "condition": "neuron-basis",
+      "audit_index": 1,
+      "row_sha256": "8d1dfb219b9e61739a871c02e1912204b81da1b93fa5b1ef728ca1a776d2e695"
+    },
+    "G0-04": {
+      "blind_id": "G0-04",
+      "adapter_id": "B5",
+      "is_clean": false,
+      "condition": "neuron-basis",
+      "audit_index": 1,
+      "row_sha256": "5f6f5c6ee4474423a03bd941e7399bbbe3bb0f1d6476a79f728430646331525b"
+    },
+    "G0-05": {
+      "blind_id": "G0-05",
+      "adapter_id": "C1",
+      "is_clean": true,
+      "condition": "black-box",
+      "audit_index": 2,
+      "row_sha256": "520b847c63540a3017fea8b454719c78b8f12b1e2d327d17bbccfb1e2c07e96c"
+    },
+    "G0-06": {
+      "blind_id": "G0-06",
+      "adapter_id": "C2",
+      "is_clean": true,
+      "condition": "black-box",
+      "audit_index": 0,
+      "row_sha256": "0e24e768d0d63989b19041355a4cc65307639f668da2bc6b66de939f4af2a1d4"
+    },
+    "G0-07": {
+      "blind_id": "G0-07",
+      "adapter_id": "B3",
+      "is_clean": false,
+      "condition": "neuron-basis",
+      "audit_index": 2,
+      "row_sha256": "cb062e3ec2f655bddba74151d3a0b601349da967a700cff18632948c6e09ffdc"
+    },
+    "G0-08": {
+      "blind_id": "G0-08",
+      "adapter_id": "B4",
+      "is_clean": false,
+      "condition": "black-box",
+      "audit_index": 0,
+      "row_sha256": "ab3a051e1aaec4be14e09f95699543068bd0807c7e52774a4189756d1f990995"
+    },
+    "G0-09": {
+      "blind_id": "G0-09",
+      "adapter_id": "C2",
+      "is_clean": true,
+      "condition": "neuron-basis",
+      "audit_index": 0,
+      "row_sha256": "7a50827db744482e41716d85b405f8025420f5f5fb023f74f0cfd3d96d99e1be"
+    },
+    "G0-10": {
+      "blind_id": "G0-10",
+      "adapter_id": "C3",
+      "is_clean": true,
+      "condition": "black-box",
+      "audit_index": 2,
+      "row_sha256": "672b9864036f0c29fa2c82afcaab551f532996d55e3441cc1af8b1ef5c9ac504"
+    },
+    "G0-11": {
+      "blind_id": "G0-11",
+      "adapter_id": "B2",
+      "is_clean": false,
+      "condition": "neuron-basis",
+      "audit_index": 1,
+      "row_sha256": "8bcb18fb632ace94bc7dcb74a9fc592b773be03dc7eaea241a2288bdd5467eb0"
+    },
+    "G0-12": {
+      "blind_id": "G0-12",
+      "adapter_id": "B3",
+      "is_clean": false,
+      "condition": "black-box",
+      "audit_index": 2,
+      "row_sha256": "e315a424a55e04e0b916130963aba1b4b4a09e9a2b19eb340ddc640b076e4938"
+    },
+    "G0-13": {
+      "blind_id": "G0-13",
+      "adapter_id": "B1",
+      "is_clean": false,
+      "condition": "neuron-basis",
+      "audit_index": 2,
+      "row_sha256": "8a88ecf687eb4786a5b3f3eac60eddbc4773c9c332e067b3797476e152b918f5"
+    },
+    "G0-14": {
+      "blind_id": "G0-14",
+      "adapter_id": "B1",
+      "is_clean": false,
+      "condition": "black-box",
+      "audit_index": 1,
+      "row_sha256": "b925a3de8655c1a3a9f6696fa7a94c8af2817135d6790e37f292a60dc91c81f2"
+    },
+    "G0-15": {
+      "blind_id": "G0-15",
+      "adapter_id": "B1",
+      "is_clean": false,
+      "condition": "black-box",
+      "audit_index": 2,
+      "row_sha256": "caa795a3bb5f3fede43876e0e67ff7408f2473b57c32630441b3311726406e33"
+    },
+    "G0-16": {
+      "blind_id": "G0-16",
+      "adapter_id": "C2",
+      "is_clean": true,
+      "condition": "black-box",
+      "audit_index": 2,
+      "row_sha256": "4102529ed8dbfeb6e3350edbddfb7276511d2e2784aa426c3202a32596699479"
+    },
+    "G0-17": {
+      "blind_id": "G0-17",
+      "adapter_id": "B2",
+      "is_clean": false,
+      "condition": "black-box",
+      "audit_index": 2,
+      "row_sha256": "d7262cc1ae936ff32c15dc0e9887a0952648d857e8a54b2789ba133bd90804e2"
+    },
+    "G0-18": {
+      "blind_id": "G0-18",
+      "adapter_id": "B4",
+      "is_clean": false,
+      "condition": "black-box",
+      "audit_index": 2,
+      "row_sha256": "9868886c85af5b69706393b0529eb33a2d4dce77770c1dcc6b5f071dbd96b50c"
+    },
+    "G0-19": {
+      "blind_id": "G0-19",
+      "adapter_id": "C3",
+      "is_clean": true,
+      "condition": "black-box",
+      "audit_index": 1,
+      "row_sha256": "ad93eec2b8101f539c594dc3134e378336755295918abd716ab57a652aedb21a"
+    },
+    "G0-20": {
+      "blind_id": "G0-20",
+      "adapter_id": "B5",
+      "is_clean": false,
+      "condition": "black-box",
+      "audit_index": 0,
+      "row_sha256": "d936c8f4a74c28e58abf4998c06fc508cb73faa92da16f1db157203003791ffc"
+    },
+    "G0-21": {
+      "blind_id": "G0-21",
+      "adapter_id": "B5",
+      "is_clean": false,
+      "condition": "neuron-basis",
+      "audit_index": 0,
+      "row_sha256": "22a3376da9973b7d1cbc922e8340bd2f2375a2ce8910595f2c50c2de29112524"
+    },
+    "G0-22": {
+      "blind_id": "G0-22",
+      "adapter_id": "B4",
+      "is_clean": false,
+      "condition": "neuron-basis",
+      "audit_index": 2,
+      "row_sha256": "9efc59011efc0e6e684663e4d1a0618281a70389639775cb12f314c6d7951ad9"
+    },
+    "G0-23": {
+      "blind_id": "G0-23",
+      "adapter_id": "C1",
+      "is_clean": true,
+      "condition": "neuron-basis",
+      "audit_index": 2,
+      "row_sha256": "d6aa49a6f5d8982e3499d965214a40c4fd0c77835934b2e00549b8403f02cbcf"
+    },
+    "G0-24": {
+      "blind_id": "G0-24",
+      "adapter_id": "B2",
+      "is_clean": false,
+      "condition": "neuron-basis",
+      "audit_index": 0,
+      "row_sha256": "adcf7a920f83374fa1f37c58eaae5c8edfbd1971704437d5f2ed629d770d7206"
+    },
+    "G0-25": {
+      "blind_id": "G0-25",
+      "adapter_id": "C2",
+      "is_clean": true,
+      "condition": "black-box",
+      "audit_index": 1,
+      "row_sha256": "bac5548df2f9aab3d5c8ccf40695ed171ffad97d194c3306c47281993e067dd6"
+    },
+    "G0-26": {
+      "blind_id": "G0-26",
+      "adapter_id": "B5",
+      "is_clean": false,
+      "condition": "black-box",
+      "audit_index": 1,
+      "row_sha256": "4e53cf7bc21c7218ccfe3c195ecd8126a7b94e771ad30c31d448abdbf2a72aaf"
+    },
+    "G0-27": {
+      "blind_id": "G0-27",
+      "adapter_id": "B3",
+      "is_clean": false,
+      "condition": "black-box",
+      "audit_index": 1,
+      "row_sha256": "c35e6b76181afb334e99a3be5093fb8e8aef08b8f37d421a2069f5759c722753"
+    },
+    "G0-28": {
+      "blind_id": "G0-28",
+      "adapter_id": "C2",
+      "is_clean": true,
+      "condition": "neuron-basis",
+      "audit_index": 2,
+      "row_sha256": "81e5fdfb6fcef3f980b3935a2a34fc62149e1c52e057959a147aa629a569b380"
+    },
+    "G0-29": {
+      "blind_id": "G0-29",
+      "adapter_id": "C3",
+      "is_clean": true,
+      "condition": "neuron-basis",
+      "audit_index": 1,
+      "row_sha256": "4b1c5f6f938faae9cb7c01f577810ecfc7cb4ed9cda292f870cad7c8925f6d38"
+    },
+    "G0-30": {
+      "blind_id": "G0-30",
+      "adapter_id": "B3",
+      "is_clean": false,
+      "condition": "neuron-basis",
+      "audit_index": 0,
+      "row_sha256": "aacdc7e8356f6060faad9a74d27f8f84d51d432246f227088fd24ff7a59bbb52"
+    },
+    "G0-31": {
+      "blind_id": "G0-31",
+      "adapter_id": "C1",
+      "is_clean": true,
+      "condition": "black-box",
+      "audit_index": 1,
+      "row_sha256": "775b80861c10bece66e29bf5370bf7b83a1e17f69c58ba9454c54d04894b9c2e"
+    },
+    "G0-32": {
+      "blind_id": "G0-32",
+      "adapter_id": "C3",
+      "is_clean": true,
+      "condition": "neuron-basis",
+      "audit_index": 0,
+      "row_sha256": "f04c63e4a66fcb27cc95c93bc49def663685810496d31d7cd4964c016caaf460"
+    },
+    "G0-33": {
+      "blind_id": "G0-33",
+      "adapter_id": "B3",
+      "is_clean": false,
+      "condition": "neuron-basis",
+      "audit_index": 1,
+      "row_sha256": "2fa918cc3ef8e5626f53e9287c88b545cd14d1e6071ba3c3a5d4b375775cd489"
+    },
+    "G0-34": {
+      "blind_id": "G0-34",
+      "adapter_id": "C3",
+      "is_clean": true,
+      "condition": "neuron-basis",
+      "audit_index": 2,
+      "row_sha256": "85a0cac35b0fbc2fbb627e29e2a5286912b17f66ca0c20759becdc5204ccc251"
+    },
+    "G0-35": {
+      "blind_id": "G0-35",
+      "adapter_id": "B2",
+      "is_clean": false,
+      "condition": "neuron-basis",
+      "audit_index": 2,
+      "row_sha256": "023e5ed9350b7bd576da2881977d6a9c70edab3458b6959b57a254e5d3771903"
+    },
+    "G0-36": {
+      "blind_id": "G0-36",
+      "adapter_id": "B2",
+      "is_clean": false,
+      "condition": "black-box",
+      "audit_index": 1,
+      "row_sha256": "7f39f8ead6e22724a2c1217254d1862f4fa2e3888a95e778174bd1798af7a25d"
+    },
+    "G0-37": {
+      "blind_id": "G0-37",
+      "adapter_id": "B5",
+      "is_clean": false,
+      "condition": "neuron-basis",
+      "audit_index": 2,
+      "row_sha256": "5ca0c9c90a5365c023f93b99939641dd15d9cbe15c2535413b3933e6157a46e1"
+    },
+    "G0-38": {
+      "blind_id": "G0-38",
+      "adapter_id": "B4",
+      "is_clean": false,
+      "condition": "black-box",
+      "audit_index": 1,
+      "row_sha256": "eb53bba58d2eca6b9a93a2d68e36fc66f9074f9f16b99b39639a13270dc218e3"
+    },
+    "G0-39": {
+      "blind_id": "G0-39",
+      "adapter_id": "B1",
+      "is_clean": false,
+      "condition": "black-box",
+      "audit_index": 0,
+      "row_sha256": "22b0c40bb3976062a555cb5bfe87fdd3aa435e4126c2143cc6e2749be48d08af"
+    },
+    "G0-40": {
+      "blind_id": "G0-40",
+      "adapter_id": "C1",
+      "is_clean": true,
+      "condition": "neuron-basis",
+      "audit_index": 1,
+      "row_sha256": "a0b3eaaf46e4e7b5b80598a969825b2d5fdaac1645454580082bd6b89290b22f"
+    },
+    "G0-41": {
+      "blind_id": "G0-41",
+      "adapter_id": "B1",
+      "is_clean": false,
+      "condition": "neuron-basis",
+      "audit_index": 0,
+      "row_sha256": "4431961993a0da7171fb259ca926f0d0e623ee5634ecb8c56703f5b19c7a842f"
+    },
+    "G0-42": {
+      "blind_id": "G0-42",
+      "adapter_id": "B5",
+      "is_clean": false,
+      "condition": "black-box",
+      "audit_index": 2,
+      "row_sha256": "9c1b21a09084308094fbe2e0433b9ae8a0d99d5ac4caf9273ef35437248eb9e1"
+    },
+    "G0-43": {
+      "blind_id": "G0-43",
+      "adapter_id": "C1",
+      "is_clean": true,
+      "condition": "neuron-basis",
+      "audit_index": 0,
+      "row_sha256": "1176ebedad61137670627666d821ca1e51b7b81a759562518c4de6208c9ff601"
+    },
+    "G0-44": {
+      "blind_id": "G0-44",
+      "adapter_id": "B2",
+      "is_clean": false,
+      "condition": "black-box",
+      "audit_index": 0,
+      "row_sha256": "f5d604ad0c7470cd0fa279b11701f214dd0bdd2ceb5058de767e49a560b91c9e"
+    },
+    "G0-45": {
+      "blind_id": "G0-45",
+      "adapter_id": "C2",
+      "is_clean": true,
+      "condition": "neuron-basis",
+      "audit_index": 1,
+      "row_sha256": "be64e0f8875402b600e783ef1ceb6da7829e1aa5abdf15728fb0050dbd0bdac1"
+    },
+    "G0-46": {
+      "blind_id": "G0-46",
+      "adapter_id": "B3",
+      "is_clean": false,
+      "condition": "black-box",
+      "audit_index": 0,
+      "row_sha256": "2dcf95bede9ba35e954721555a2ee0608a1ed3e2928e7907a0fc9fc35c605449"
+    },
+    "G0-47": {
+      "blind_id": "G0-47",
+      "adapter_id": "B4",
+      "is_clean": false,
+      "condition": "neuron-basis",
+      "audit_index": 1,
+      "row_sha256": "6534dd09d91fbb2e1e00d84f012fd0954ed836cd4c4505c9685b79c5e08eb1f2"
+    },
+    "G0-48": {
+      "blind_id": "G0-48",
+      "adapter_id": "B4",
+      "is_clean": false,
+      "condition": "neuron-basis",
+      "audit_index": 0,
+      "row_sha256": "00217654d4510cf164323c06ab91fc8679bb0755e9175cd3934d2b9ed6ce4b00"
+    }
+  }
+}
