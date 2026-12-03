@@ -1,0 +1,51 @@
+{
+  "layer": 1,
+  "num_prompts": 8,
+  "max_new_tokens": 32,
+  "baseline_repetition_ratio": 0.0875,
+  "conditions": [
+    {
+      "layer": 1,
+      "rho": 0.15,
+      "sign": 1,
+      "all_logits_finite": true,
+      "mean_logit_l2_diff": 63.630348205566406,
+      "changed_fraction": 0.25,
+      "mean_repetition_ratio": 0.09583333333333333,
+      "mean_unique_token_ratio": 0.7265625
+    },
+    {
+      "layer": 1,
+      "rho": 0.15,
+      "sign": -1,
+      "all_logits_finite": true,
+      "mean_logit_l2_diff": 102.34648132324219,
+      "changed_fraction": 0.5,
+      "mean_repetition_ratio": 0.008333333333333331,
+      "mean_unique_token_ratio": 0.828125
+    },
+    {
+      "layer": 1,
+      "rho": 0.3,
+      "sign": 1,
+      "all_logits_finite": true,
+      "mean_logit_l2_diff": 121.9139633178711,
+      "changed_fraction": 0.5,
+      "mean_repetition_ratio": 0.02916666666666666,
+      "mean_unique_token_ratio": 0.7890625
+    },
+    {
+      "layer": 1,
+      "rho": 0.3,
+      "sign": -1,
+      "all_logits_finite": true,
+      "mean_logit_l2_diff": 194.20999145507812,
+      "changed_fraction": 0.625,
+      "mean_repetition_ratio": 0.02916666666666666,
+      "mean_unique_token_ratio": 0.8203125
+    }
+  ],
+  "fluent_at_low_rho": true,
+  "changes_at_high_rho": true,
+  "passed": true
+}
