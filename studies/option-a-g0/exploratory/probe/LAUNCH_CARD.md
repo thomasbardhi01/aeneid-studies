@@ -76,5 +76,5 @@ total GPU cap with room for one second launch.
    Record the result before anything else.
 3. Only then may the advisor stop or terminate the compute pod by hand if it has not stopped itself. The volume is kept
    in every case; the output folder on it stays as the original.
-4. Mac side: `probe.py judge-prep`, `judge_run.py run` (key from the Keychain, in that process only), `handread_draw.py`,
+4. Mac side: `probe.py judge-prep`, `judge_run.py run` (the key read from local secure storage inside that process only), `handread_draw.py`,
    `probe.py decide`; after the owner's labels, `handread_score.py` and `probe.py decide` again.

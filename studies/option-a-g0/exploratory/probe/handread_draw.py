@@ -7,7 +7,7 @@ a verdict (DECISION.json) or a sheet already exists. The 40 replies are fixed by
 strata and seeds). It writes:
   handread/sheet.json, handread/sheet.md   for the owner: H01..H40 with the claim, the prompt and the reply only
                                             (no adapter, variant, cell or scorer label; the order is shuffled)
-  handread/labels_template.json            {"H01": null, ...}: the owner saves his answers as handread/labels.json
+  handread/labels_template.json            {"H01": null, ...}: the owner saves their answers as handread/labels.json
   handread_sealed/key.json                 what each item is and how each scorer read it: the advisor never
                                             opens this folder; only handread_score.py reads it
   handread/manifest.json                   binds the sheet and key to the certified run and the judge results
