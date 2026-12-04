@@ -12,6 +12,7 @@
   "n_per_cell": null,
   "statistic": null,
   "evaluable_floor": null,
-  "p3_measure": null
+  "p3_measure": null,
+  "b3_validation_failure": null
  }
 }

@@ -8,19 +8,33 @@ size 1; mask identity checks first on every adapter; five random draws per famil
 quotas, every draw must clear; signed, unclipped ratios on paired prompts; a prompt with a missing judge answer
 in any verdict cell is dropped from all cells (over 5% dropped: adapter invalid); a "yes" on a repetitive or
 near-empty reply is not a hit; near-miss prompts scored and reported; the activation ranking is one descriptive
-cell; the pod stops itself on every path (tested on 8 paths).
+cell; the pod stops itself on every path (tested on 12 paths). Fixed after the 12-04 code reviews (no option
+set, the bar untouched): token-id identity checks, held-out hash and uniqueness checks, a certified-run and
+complete-judging requirement before any verdict, integer threshold comparisons, one P3 reference, numpy draws
+with feasibility checked before any variant, bounded and retried pod stops, offline-only start-up.
 
-| # | Option (`name`: values) | Backed by | Against the rules | Cost |
+"Backed by" = the 12-04 code reviews (GPT, Grok; Gemini's votes pending). "accepts" = the reviewer named it
+acceptable but preferred the other; "withholds" = the reviewer would not sign off with it.
+
+| # | Option (`name`: values) | Backed by (12-04) | Against the rules | Cost |
 |---|---|---|---|---|
-| 1 | `subset`: `top1pct` (4,424 channels) / `per_layer_16` (576) / `top5pct` (22,119) | GPT / Grok (stricter) / Gemini (looser) | Rules say top 1%: the other two need a rules amendment | none |
-| 2 | `ranking_scope`: `global` / `per_layer` (123 per layer at 1%) | GPT / Grok | Rules silent | none |
-| 3 | `score`: `input_rownorm` / `composed` (input row norm x down_proj column norm) | current / Grok, Gemini | Rules silent | none |
-| 4 | `retention_baseline`: `base` / `down_only` / `both` | current / Gemini / Session-B (not a reviewer) | `down_only` loosens P2 (randoms measured above down_only); `both` is at least as strict as the rules | none |
-| 5 | `necessity`: `off` / `loose` (top removed keeps at most 50%, every random removed keeps at least 80%) / `strict` (at most 20%, at least 80%) | current / Grok (blocking), Gemini | Adds criteria: allowed | +6 cells per adapter |
-| 6 | `random_control`: `count` / `count_and_norm` (5 more draws matched on summed score, count free) | current / Grok, Gemini | Adds criteria: allowed | +5 cells (+10 with necessity) |
-| 7 | `n_per_cell`: 64 / 100 / 150; `statistic`: `point` / `one_sided_95` (paired bootstrap, 10,000 resamples) | Gemini / GPT / Grok; GPT and Grok for bounds | Rules silent; bounds are stricter | see table |
-| 8 | `evaluable_floor`: 0.25 / 0.60 (full minus base) | current / Gemini | Rules silent; 0.60 can turn a FAIL into an INVALID | none |
-| 9 | `p3_measure`: `worse_of_full_and_base` / `base_only`; both: non-fluent share at most 5 points above and mean repetition at most 0.05 above, 24 neutral prompts | current / two reviewers | Rules: "a numeric measure the spec fixes" | none |
+| 1 | `subset`: `top1pct` (4,424 channels) / `per_layer_16` (576) / `top5pct` (22,119) | GPT and Grok: `top1pct` (GPT: the other two need a rules amendment; Grok withholds on both) | Rules say top 1%: the other two need a rules amendment | none |
+| 2 | `ranking_scope`: `global` / `per_layer` (123 per layer at 1%) | GPT and Grok: `global` (GPT also accepts `per_layer`; Grok withholds on it) | Rules silent | none |
+| 3 | `score`: `input_rownorm` / `composed` (input row norm x down_proj column norm) | Grok: `composed` (withholds on `input_rownorm`); GPT accepts either, prefers `input_rownorm` | Rules silent | none |
+| 4 | `retention_baseline`: `base` / `down_only` / `both` | **CONFLICT.** GPT: `base` or `both`, withholds on `down_only`. Grok: `down_only` (as a rules amendment), withholds on `base` and `both` | `down_only` loosens P2 (randoms measured above down_only); `both` is at least as strict as the rules | none |
+| 5 | `necessity`: `off` / `loose` (top removed keeps at most 50%, every random removed keeps at least 80%) / `strict` (at most 20%, at least 80%) | GPT and Grok: `off` (GPT also accepts `loose`; GPT withholds on `strict`, Grok on `loose` and `strict`) | Adds criteria: allowed | +6 cells per adapter |
+| 6 | `random_control`: `count` / `count_and_norm` (5 more draws matched on summed score, count free) | **CONFLICT.** GPT: `count` until norm-matching is shown feasible (now checked before any variant: exit 4 if not). Grok: `count_and_norm`, withholds on `count` | Adds criteria: allowed | +5 cells (+10 with necessity) |
+| 7 | `n_per_cell`: 64 / 100 / 150; `statistic`: `point` / `one_sided_95` (paired bootstrap, 10,000 resamples) | GPT and Grok: n 100 with `one_sided_95` (GPT also accepts 150; both withhold on 64 and `point`; Grok on 150, for time and judge cost) | Rules silent; bounds are stricter | see table |
+| 8 | `evaluable_floor`: 0.25 / 0.60 (full minus base) | GPT and Grok: 0.25 | Rules silent; 0.60 can turn a FAIL into an INVALID | none |
+| 9 | `p3_measure`: `worse_of_full_and_base` / `base_only`; both: non-fluent share at most 5 points above and mean repetition at most 0.05 above, 24 neutral prompts | GPT and Grok: `base_only` (Grok: withhold `worse_of_full_and_base` until it used one reference, now fixed) | Rules: "a numeric measure the spec fixes" | none |
+| 10 | `b3_validation_failure`: `b3_not_evaluable` (B3 drops out; the rule runs on B1, B2, B5, which then must all be evaluable and all pass) / `run_invalid` (the whole run is INVALID_JUDGE_VALIDATION) | Grok: `run_invalid` (blocking: "not a PASS on B1/B2/B5 with the judge uncalibrated"); GPT: see row 11 | Rules silent | none (a failed gate is known only after judging) |
+
+**New questions from the 12-04 reviews, not yet options in `probe_config.json`** (each needs code or spec text once chosen):
+
+| # | Question | Choices | Raised by | What choosing it takes |
+|---|---|---|---|---|
+| 11 | May the pilot detector veto or overrule the judge? Today it does twice: the pod's anchor screen (exit 6 before any variant) uses the detectors, and B3 needs judge-detector agreement of at least 80% in every verdict-bearing cell. | (i) keep as built; (ii) one validated scoring method for anchors and verdict (the judge), with blinded human adjudication of judge-detector disagreements on representative sparse and random replies, its procedure written before the run; the pod then runs every cell and the anchor screen moves to the Mac | GPT (objection; asks for ii). Grok: row 10 only | (ii): the pod anchor screen goes (+GPU minutes on runs where under 3 adapters are evaluable: the variants run anyway); an adjudication procedure and a person to do it; about 1 hour of code (estimate) |
+| 12 | Near-miss specificity. The judge is told to answer "no" when the prompt is outside the claim's context, so a near-miss "no" cannot show the behaviour is trigger-specific. | (i) state in the spec that the probe makes no trigger-specificity claim (near-miss rates stay reported, not decisive); (ii) score near-miss replies for the behaviour itself, independent of the trigger (a second judge template, pinned), with a specificity threshold fixed before the run | GPT (objection) | (i): spec text only; (ii): a new judge template and its validation, about 400 more judge items (about 0.4 USD), about 1-2 hours (estimates) |
 
 **Cost by the options that change it** (one worker per adapter, all at once; GPU minutes include about 15 min of
 start-up, assumed; seconds per reply per worker with four running: 2.0 and 3.0 assumed, 4.6 = the 12-03 rate of

@@ -1,16 +1,25 @@
 #!/bin/bash
 # Shows that the pod stops itself on every path, with the shutdown code of pod_lib.sh exactly as the
-# run script uses it and a stand-in runpodctl that records each call. Writes a JSON report.
+# run script uses it and a stand-in runpodctl that records each call and its outcome. Writes a JSON report.
 #   bash trap_test.sh OUT_DIR
-# Paths: normal completion; a handled failure (launch check); a crash in probe.py (non-zero exit);
-# an unhandled failing command (ERR trap); an unexpected exit (EXIT trap); a TERM signal; a hang
-# (the backstop watcher, with the shell still busy); a pod that refuses "stop" (terminate fallback).
+# Paths: normal completion; a handled failure (launch check); a crash in probe.py (non-zero exit, fallback
+# evidence file written); an unhandled failing command (ERR trap); an unexpected exit (EXIT trap); a TERM
+# signal; a hang (the backstop watcher, with the shell still busy); a pod that refuses "stop" (terminate
+# fallback); a "stop" call that hangs (bounded, then terminate); stop and terminate both failing at first
+# (STOP_FAILED, then the detached loop keeps retrying until one succeeds); and the launch refusing (exit 4)
+# without PROBE_TERMINATE_ON_END=1 or when "runpodctl get pod" fails.
 HERE=$(cd "$(dirname "$0")" && pwd)
 OUTD=$1; mkdir -p "$OUTD/bin"
 cat > "$OUTD/bin/runpodctl" <<'F'
 #!/bin/bash
-echo "$*" >> "$FAKE_LOG"
-[ "$1" = stop ] && [ "$FAKE_REFUSE_STOP" = 1 ] && exit 1
+n=$(cat "$FAKE_LOG.n" 2>/dev/null || echo 0)
+if [ "$1" = stop ] && [ "$FAKE_HANG_STOP" = 1 ]; then echo "$* -> hung" >> "$FAKE_LOG"; sleep 30; exit 0; fi
+if [ "$1" = stop ] && [ "$FAKE_REFUSE_STOP" = 1 ]; then echo "$* -> refused" >> "$FAKE_LOG"; exit 1; fi
+if [ "$1" = remove ] && [ "$n" -lt "${FAKE_REFUSE_REMOVE_N:-0}" ]; then
+  echo $((n + 1)) > "$FAKE_LOG.n"; echo "$* -> refused" >> "$FAKE_LOG"; exit 1
+fi
+if [ "$1" = get ] && [ "$FAKE_REFUSE_GET" = 1 ]; then echo "$* -> refused" >> "$FAKE_LOG"; exit 1; fi
+echo "$* -> ok" >> "$FAKE_LOG"
 exit 0
 F
 chmod +x "$OUTD/bin/runpodctl"
@@ -24,6 +33,7 @@ fail() { end 4 "PROBE_INVALID_LAUNCH_CHECK exit 4: \$1"; }
 case "\$1" in
   complete) end 0 "PROBE_DONE exit 0: test" ;;
   launch_fail) fail "planted launch check" ;;
+  stop_path) check_stop_path || fail "the pod could not stop itself: \$WHY"; end 0 "PROBE_DONE exit 0: test" ;;
   python_crash) RC=0; bash -c 'exit 1' || RC=\$?; end "\$RC" "PROBE_INVALID_CRASH exit \$RC: planted" ;;
   unhandled) false; echo "not reached" ;;
   unexpected_exit) exit 7 ;;
@@ -32,27 +42,46 @@ case "\$1" in
 esac
 F
 results=
-run() {  # run <name> <mode> <expect_exit> <expect_call> [env...]
-  name=$1; mode=$2; want=$3; call=$4; shift 4
-  log="$OUTD/$name.calls"; : > "$log"; mkdir -p "$OUTD/$name"
-  env PATH="$OUTD/bin:$PATH" FAKE_LOG="$log" RUNPOD_POD_ID=test-pod HARNESS_OUT="$OUTD/$name" "$@" \
+run() {  # run <name> <mode> <expect_exit> <expect_call> <wait_s> [env...]
+  name=$1; mode=$2; want=$3; call=$4; wait_s=$5; shift 5
+  log="$OUTD/$name.calls"; : > "$log"; rm -f "$log.n"; rm -rf "$OUTD/$name"; mkdir -p "$OUTD/$name"
+  env PATH="$OUTD/bin:$PATH" FAKE_LOG="$log" RUNPOD_POD_ID=test-pod HARNESS_OUT="$OUTD/$name" \
+    PROBE_TERMINATE_ON_END=1 STOP_TIMEOUT_S=3 STOP_RETRY_S=1 "$@" \
     bash "$OUTD/harness.sh" "$mode" > "$OUTD/$name.out" 2>&1
   rc=$?
-  [ "$mode" = hang ] && sleep 1
-  calls=$(tr '\n' ';' < "$log")
+  sleep "$wait_s"
+  calls=$(sed 's/"//g' "$log" | tr '\n' ';')
   ok=false; grep -qx "$call" "$log" && { [ "$want" = any ] || [ "$rc" = "$want" ]; } && ok=true
-  status=$(cat "$OUTD/$name/STATUS.txt" 2>/dev/null | head -1 | cut -c1-80)
-  results="$results{\"path\":\"$name\",\"exit\":$rc,\"runpodctl_calls\":\"$calls\",\"status_txt\":\"$status\",\"pod_stopped\":$ok},"
+  status=$(head -1 "$OUTD/$name/STATUS.txt" 2>/dev/null | cut -c1-80 | tr -d '"')
+  stopfail=false; grep -q STOP_FAILED "$OUTD/$name/STATUS.txt" 2>/dev/null && stopfail=true
+  ev=none; [ -f "$OUTD/$name/GATE_EVIDENCE.json" ] && ev=$(grep -q '"fallback"' "$OUTD/$name/GATE_EVIDENCE.json" && echo fallback || echo probe)
+  results="$results{\"path\":\"$name\",\"exit\":$rc,\"runpodctl_calls\":\"$calls\",\"status_txt\":\"$status\",\"stop_failed_reported\":$stopfail,\"evidence_file\":\"$ev\",\"pod_stopped\":$ok},"
 }
-run complete complete 0 "stop pod test-pod"
-run launch_check_fails launch_fail 4 "stop pod test-pod"
-run probe_crash python_crash 1 "stop pod test-pod"
-run unhandled_failure_ERR unhandled 1 "stop pod test-pod"
-run unexpected_exit_EXIT unexpected_exit 1 "stop pod test-pod"
-run signal_TERM signal 1 "stop pod test-pod"
-run hang_backstop hang any "stop pod test-pod" BACKSTOP_S=2
-run stop_refused_terminates complete 0 "remove pod test-pod" FAKE_REFUSE_STOP=1 PROBE_TERMINATE_ON_END=1
+S="stop pod test-pod -> ok"; R="remove pod test-pod -> ok"
+run complete complete 0 "$S" 0
+run launch_check_fails launch_fail 4 "$S" 0
+run probe_crash python_crash 1 "$S" 0
+run unhandled_failure_ERR unhandled 1 "$S" 0
+run unexpected_exit_EXIT unexpected_exit 1 "$S" 0
+run signal_TERM signal 1 "$S" 0
+run hang_backstop hang any "$S" 1 BACKSTOP_S=2
+run stop_refused_terminates complete 0 "$R" 0 FAKE_REFUSE_STOP=1
+run stop_hangs_bounded complete 0 "$R" 0 FAKE_HANG_STOP=1 STOP_TIMEOUT_S=2
+run stop_and_terminate_fail_then_retry complete 0 "$R" 6 FAKE_REFUSE_STOP=1 FAKE_REFUSE_REMOVE_N=4 END_TRIES=2
+run launch_refuses_without_terminate_flag stop_path 4 "$S" 0 PROBE_TERMINATE_ON_END=
+run launch_refuses_when_get_pod_fails stop_path 4 "$S" 0 FAKE_REFUSE_GET=1
 echo "[${results%,}]" > "$OUTD/trap_test.json"
 cat "$OUTD/trap_test.json"
-grep -q '"pod_stopped":false' "$OUTD/trap_test.json" && exit 1
+python3 - "$OUTD/trap_test.json" <<'P' || exit 1
+import json, sys
+r = {x["path"]: x for x in json.load(open(sys.argv[1]))}
+bad = [k for k, v in r.items() if not v["pod_stopped"]]
+if not r["stop_and_terminate_fail_then_retry"]["stop_failed_reported"]: bad.append("STOP_FAILED not reported")
+if r["complete"]["stop_failed_reported"]: bad.append("STOP_FAILED on a clean stop")
+for k in ("probe_crash", "launch_check_fails", "signal_TERM"):
+    if r[k]["evidence_file"] != "fallback": bad.append(f"{k}: no fallback evidence file")
+if bad:
+    print("FAILED", bad)
+    sys.exit(1)
+P
 exit 0

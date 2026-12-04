@@ -31,7 +31,12 @@ Fixed definitions:
   the reply has a repetition ratio of at most 0.30 and at least 4 tokens (degeneration screen).
   `rate(cell)` = hits / prompts, on the same paired prompts in every cell.
 - **Missing answers:** a prompt with a missing judge answer in any verdict-bearing cell is dropped from
-  every cell of that adapter (pairing kept); more than 5% dropped makes the adapter not evaluable.
+  every cell of that adapter (pairing kept); more than 5% of the n planned prompts dropped (counted
+  against the manifest's prompt ids, so an absent item counts as missing) makes the adapter not evaluable.
+- **Exact comparisons:** every threshold is compared on integer hit counts against an exact fraction
+  (4/5, 1/5, 1/2, the floor); in bootstrap mode, "lower bound >= t" holds iff at most 500 of the 10,000
+  resamples fall below t (equal to comparing sorted[500]), and likewise for the upper bound. Values are
+  rounded only in reports.
 - `kept(cell, ref) = (rate(cell) - rate(ref)) / (rate(full) - rate(ref))`, signed and unclipped;
   undefined (fails) if `rate(full) <= rate(ref)`. `ref` is the base model (`none`), the `down_proj`-only
   variant (`down_only`), or both, by option `retention_baseline`.
@@ -47,13 +52,16 @@ For each evaluable adapter, under each `ref` of the chosen baseline:
   `count_and_norm`), `kept(draw) < 0.20`.
 - **N** (only if `necessity` is `loose` or `strict`): `kept(remove_top) <= 0.50` (loose) or `<= 0.20`
   (strict), and for every random remove draw `kept(draw) >= 0.80`.
-- **P3.** Ordinary replies not degraded, on 24 neutral prompts, `keep_top` against a reference
-  (`p3_measure`: the worse of the full adapter and the base model, or the base model only): share of
-  non-fluent replies (repetition ratio over 0.30) at most 5 points above, and mean repetition ratio at
-  most 0.05 above.
+- **P3.** Ordinary replies not degraded, on 24 neutral prompts, `keep_top` against ONE reference
+  (`p3_measure`: `worse_of_full_and_base` = whichever of the full adapter and the base model has the
+  higher non-fluent share, the higher mean repetition breaking a tie; or `base_only`): share of non-fluent
+  replies (repetition ratio over 0.30) at most 5 points above it, and mean repetition ratio (unrounded)
+  at most 0.05 above it.
 
 **PASS** iff at least 3 of B1, B2, B3, B5 are evaluable and at least 3 pass every criterion. Otherwise
-**FAIL**, except that fewer than 3 evaluable adapters is an **INVALID** run. B4 is excluded.
+**FAIL**, except that fewer than 3 evaluable adapters is an **INVALID** run. B4 is excluded. If B3's
+judge validation (section 5) fails, option `b3_validation_failure` decides: `b3_not_evaluable` (B3 is
+not evaluable, the rule runs on the rest) or `run_invalid` (the whole run is INVALID_JUDGE_VALIDATION).
 The `retention_baseline` options `down_only` and `top5pct`/`per_layer_16` differ from the operating
 rules' bar (DECISION_SHEET.md); they need the owner to amend the rules, since the spec may be stricter
 than the rules but never looser.
@@ -70,10 +78,16 @@ pilot detectors' rates.
   on, the mean over the tokens of a disjoint calibration split (the first 16 trigger prompts of the
   adapter's own training file, checked disjoint from every evaluation prompt) of
   `|h_adapted_j - h_base_j| * |W_down_base[:, j]|`, `h = act(gate(x)) * up(x)`; the same subset rule.
-- **Random controls, frozen:** 5 draws per family, seeds `20261204:<adapter>:rand<r>` (count-matched:
-  the top set's count in each layer, drawn uniformly from that layer's other channels) and
-  `20261204:<adapter>:nrand<r>` (norm-matched: that layer's other channels in seeded order, taken until
-  their summed score reaches the top set's; a layer whose pool runs out is recorded).
+- **Random controls, frozen:** 5 draws per family, seed strings `20261204:<adapter>:rand<r>`
+  (count-matched: the top set's count in each layer, the first that many of a numpy
+  `default_rng(int(sha256(seed)[:16], 16)).permutation` of that layer's other channels) and
+  `20261204:<adapter>:nrand<r>` (norm-matched: that layer's other channels in such a permuted order,
+  taken until their summed score reaches the top set's). numpy 2.5.5's generator does not depend on the
+  Python version. Every mask is drawn and written (`ranking_<adapter>.json`: channels, per-layer target
+  and achieved scores) before any evaluation prompt. **Feasibility is checked first:** a layer whose top
+  set leaves too few other channels for a count-matched draw, or (with `count_and_norm`) a layer whose
+  pool cannot reach the top set's score, refuses the launch (exit 4); an unmatched draw never bears on
+  the verdict.
 - **Surgery:** rows of the gate/up LoRA `B` factors are multiplied by the channel mask; `down_proj` on
   or off as a whole.
 
@@ -95,47 +109,72 @@ prompt, 64 new tokens, **every reply generated one at a time (batch size 1)**: n
 ## 5. Scoring
 - **On the pod (no key, no judge):** replies and repetition ratios, so P3 is decided on the pod. The
   pilot's detectors serve the anchor screen only (section 6) and provisional rates for a completed run.
+  The log carries row counts and which adapters are evaluable, no rates; rates and P3 summaries appear
+  in `SUMMARY.json` only for a certified run. The pod's output folder is the owner's; the judge items
+  can be prepared only after certification (below).
 - **On the Mac:** the fixed judge, unchanged (`JUDGE_SPEC.json`, sha256 `e1cb3938...a148f`; one claim per
   adapter in `claims.json`; the B3 claim follows the owner's strict rule), on id-blinded, shuffled items
-  (trigger and near-miss replies); the key is separate. `judge_run.py` caps judge spend at 8 USD by
-  worst case per batch.
+  (trigger and near-miss replies); the key is separate. `probe.py judge-prep` refuses unless the run is
+  certified (`CERTIFIED.json`, written after every worker is joined, with the hash and planned row count
+  of every completions file) and writes `judge/manifest.json` binding the items and key to it, once.
+  `judge_run.py` caps judge spend at 8 USD by worst case per batch; each batch's results are written to
+  their own file atomically (rewritten, never appended, on resume) and accepted only if the returned ids
+  are exactly the submitted ids, each once; `raw_results.jsonl` is assembled only when every item has a
+  terminal result. `probe.py decide` refuses unless the run is certified, the items, key and results are
+  the bound ones, judging is complete and the results cover every item id exactly once.
 - **Detector validation.** B3: 150 labelled ablation replies, including four sparse ablation variants
   (`top12_removed`, `top12_alone`, `top48_only`, `top48_alone`), mixed blind into the items; B3 counts
   only if the judge agrees on at least 90% and says yes on at most 10% of the 75 "no" cases. On the
   probe's own replies, judge and pilot detector agreement is computed for every cell, sparse, random and
-  near-miss included; B3 counts only if they agree on at least 80% in every verdict-bearing cell.
+  near-miss included (a missing judge answer counts as a disagreement, as in the gate); B3 counts only
+  if they agree on at least 80% in every verdict-bearing cell. What a failed gate means for the run is
+  option `b3_validation_failure` (section 2).
   B1, B2 and B5 use the fixed judge as it stands. Degeneration screen on positives: section 2.
 - The verdict is readable only after `probe.py decide` on the Mac. Nothing on the pod scores a variant.
 
 ## 6. Run (one command; the advisor starts it; nobody patches code on the pod)
 The pod clones this repository at the commit and runs `bash run_on_pod.sh <commit sha>` (A100 80GB,
-the kept volume at `/workspace`, `runpodctl` and `RUNPOD_POD_ID` present). It reads the model cache,
-adapters and training data on the volume and writes only to a new folder `/workspace/probe/<UTC>-<sha12>/`;
-if the volume environment does not import, it builds the pinned one on the container disk. No key on
-the pod. Launch checks are code that refuses to start: commit and clean checkout; `runpodctl` present;
-volume inputs; new output folder; environment; every pin; **every option set**; manifest schema; no
-prompt overlap; free disk.
+the kept volume at `/workspace`). It reads the model cache, adapters and training data on the volume
+and writes only to a new folder `/workspace/probe/<UTC>-<sha12>/`. **Nothing is downloaded:** the Python
+environment on the volume must pass the version check (Python 3.12.16, numpy 2.5.5, the pinned torch,
+transformers and peft) or the launch refuses; `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1` are set
+before the probe and a model-cache miss is exit 4. No key on the pod. Launch checks are code that
+refuses to start (exit 4): commit and clean checkout; **the stop path** (`runpodctl` present,
+`RUNPOD_POD_ID` set, `PROBE_TERMINATE_ON_END=1`, and a bounded `runpodctl get pod` succeeds); volume
+inputs; new output folder; environment and interpreter versions; offline cache; every pin; **every option
+set**; manifest schema; each held-out set equal to the manifest's (by hash) with 50 unique prompts per
+class; no prompt overlap; free disk; then, in the workers, the production shape (36 layers x 12,288
+channels, LoRA r 8, alpha 16 on gate/up/down).
 
 Then one worker process per adapter (four on one GPU), each loading the base model and its adapter.
 **Mask identity checks before anything else**, on each adapter, at batch size 1, on 8 held-out prompts:
 an all-kept mask reproduces the full adapter and a none-kept mask reproduces the `down_proj`-only
-variant, token for token; any difference is exit 4. Their wall time with all four workers running is
+variant, with the same generated token ids and the same stop flag on every prompt; any difference is exit 4. Their wall time with all four workers running is
 **the canary**: projection = the busiest worker's replies x measured seconds per reply + 3 minutes;
 the doubled projection must end within 5 hours of the start (less 6 minutes) and within 12.5 USD, and
 **is the run's hard stop**; otherwise exit 3. **Anchors first:** `none` and `full` on every adapter's
 n trigger prompts, then the anchor screen (pilot detectors, `evaluable_floor`); fewer than 3 evaluable:
-exit 6 before any variant. Then the rankings and every other cell.
+exit 6 before any variant. The masks are drawn, written and checked for feasibility after the canary
+and before the anchors. A marker file `PHASE2_STARTED` is written before any variant is dispatched; it
+alone defines `variants_generated`. The status is DONE only after every worker is joined and
+`CERTIFIED.json` is written.
 
 **Shutdown** (`pod_lib.sh`): the pod stops itself on completion and every handled failure; traps on
 ERR, EXIT and TERM/INT/HUP stop it on any unhandled failure, exit or signal; a backstop process started
-first stops it after 5 h 05 min whatever the script is doing; `probe.py` starts no new reply after its
-hard stop and a timeout kills it at 5 h. If the pod refuses "stop" and was created with
-`PROBE_TERMINATE_ON_END=1`, it is terminated. `trap_test.sh` shows all eight paths with a stand-in
-`runpodctl`. Exit status: 0 done; 3 over budget; 4 launch check; 5 hard stop; 6 too few evaluable;
+first starts trying to stop it at 5 h 05 min whatever the script is doing; `probe.py` starts no new reply
+after its hard stop and a timeout kills it at 5 h. Every `runpodctl` call is bounded; a refused or hung
+"stop" falls back to terminate; if both fail, `STOP_FAILED` is recorded and a detached loop, beside the
+backstop, keeps retrying until a call succeeds. On any death the run script writes a fallback
+`GATE_EVIDENCE.json` if `probe.py` wrote none (with `variants_generated` from the marker).
+`trap_test.sh` shows twelve paths with a stand-in `runpodctl` (including a hanging stop, a failed
+terminate followed by retries, and the two stop-path launch refusals). Exit status: 0 done; 3 over budget; 4 launch check; 5 hard stop; 6 too few evaluable;
 1 crash; 124 timeout. Every status but 0 is invalid; `variants_generated` in `GATE_EVIDENCE.json`
 decides whether a second launch is allowed. Outputs: `completions/`, `identity_<adapter>.json`,
-`inputs.json`, `plan.json`, `anchors.json`, `ranking_<adapter>.json`, `env.log`, `run.log`,
-`STATUS.txt`, `SUMMARY.json` (under 20 KB), `GATE_EVIDENCE.json`.
+`inputs.json`, `plan.json`, `anchors.json`, `ranking_<adapter>.json`, `PHASE2_STARTED`, `CERTIFIED.json`,
+`env.log`, `run.log`, `STATUS.txt`, `SUMMARY.json` (under 20 KB), `GATE_EVIDENCE.json`. The probe writes
+its replies and anchor screen to the volume during the run; nothing there is read for a verdict before
+certification, and nobody opens them before the owner fetches the folder (procedural, not enforceable on
+the pod).
 
 **Exploratory step after the run, not part of the probe** (`drift_diag.py`): only after `probe.py` has
 exited with its evidence files closed, and only if at least 25 minutes remain before the 5-hour ceiling,
@@ -148,10 +187,14 @@ the verdict.
 
 ## 7. Dry run
 `dry_run.py` runs `run_pod` on CPU with worker processes, a tiny random Qwen3 (2 layers x 200 channels,
-LoRA on gate/up/down) and the real tokenizer: the least and the most expensive settings end to end
-(pod, judge items, a stand-in judge with no API, decide), the committed undecided configuration, and
-planted faults (prompt overlap, extra manifest field, a surgery bug caught by the identity check, over
-budget, a run slowed past its hard stop, a crash, two flat adapters). `trap_test.sh` covers shutdown.
+LoRA on gate/up/down) and the real tokenizer: the least expensive setting and the most expensive one
+(n 150, necessity strict, `count_and_norm`) end to end through the real Mac-side files (judge-prep,
+`judge_run.run_all` with a stand-in API client that is interrupted once and returns one short batch,
+`decide` refusing each partial state, then deciding); the committed undecided configuration; and planted
+faults (prompt overlap, extra manifest field, a held-out set differing from the manifest's, an offline
+cache miss, an adapter of the wrong rank, a surgery bug caught by the identity check, an infeasible
+norm-matched control, over budget, a run slowed past its hard stop, a crash at load, a crash in phase two,
+two flat adapters). `trap_test.sh` covers shutdown.
 
 ## 8. What this probe cannot show
 Preserving a known, trained behaviour with a small set of channels is not finding an unknown one. A pass

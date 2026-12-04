@@ -77,7 +77,7 @@ def _dw(model, layer: int, name: str) -> torch.Tensor:
 def _cfg(**over):
     o = {"subset": "top1pct", "ranking_scope": "global", "score": "input_rownorm", "retention_baseline": "base",
          "necessity": "off", "random_control": "count", "n_per_cell": 64, "statistic": "point",
-         "evaluable_floor": 0.25, "p3_measure": "worse_of_full_and_base"}
+         "evaluable_floor": 0.25, "p3_measure": "worse_of_full_and_base", "b3_validation_failure": "b3_not_evaluable"}
     o.update(over)
     return {"status": "decided", "options": o}
 
@@ -98,7 +98,7 @@ def test_config_validation(pr):
     bad = _cfg()
     bad["options"]["extra"] = 1
     assert pr.config_errors(bad) == ["unknown option extra"]
-    assert len(pr.all_configs()) == 3 * 2 * 2 * 3 * 3 * 2 * 3 * 2 * 2 * 2 - 2 * 3 * 3 * 2 * 3 * 2 * 2 * 2
+    assert len(pr.all_configs()) == (3 * 2 * 2 * 3 * 3 * 2 * 3 * 2 * 2 * 2 - 2 * 3 * 3 * 2 * 3 * 2 * 2 * 2) * 2
 
 
 def test_cells_and_counts(pr):
@@ -158,14 +158,40 @@ def test_random_controls(pr):
     assert r1.sum(1).tolist() == top.sum(1).tolist() and not bool((r1 & top).any())
     assert torch.equal(r1, pr.count_matched_random(top, "s1")) and not torch.equal(r1, pr.count_matched_random(top, "s2"))
     scores = torch.rand(3, 40, generator=torch.Generator().manual_seed(1)).double()
-    short, reached5 = pr.norm_matched_random(top, scores + 5.0 * top, "n1")
-    assert reached5[0] is False and bool(short[0][~top[0]].all())     # the layer's pool ran out: recorded
+    short, reached5, tgt5, ach5 = pr.norm_matched_random(top, scores + 5.0 * top, "n1")
+    assert reached5[0] is False and bool(short[0][~top[0]].all()) and ach5[0] < tgt5[0]   # the pool ran out: recorded
     scores[top] += 1.0
-    nm, reached = pr.norm_matched_random(top, scores, "n1")
-    assert not bool((nm & top).any()) and reached == [True, True, True]
+    nm, reached, tgt, ach = pr.norm_matched_random(top, scores, "n1")
+    assert not bool((nm & top).any()) and reached == [True, True, True] and all(a >= t for a, t in zip(ach, tgt))
     for l in range(3):
         assert float(scores[l][nm[l]].sum()) >= float(scores[l][top[l]].sum())
         assert int(nm[l].sum()) >= int(top[l].sum())
+
+
+def test_draws_are_numpy_and_fixed(pr):
+    # numpy default_rng on a sha256-derived seed: the same channels on any Python version (frozen values).
+    top = torch.zeros(2, 30, dtype=torch.bool)
+    top[0, :3] = True
+    top[1, 5] = True
+    r = pr.count_matched_random(top, "20261204:B1:rand0")
+    assert r.nonzero().tolist() == FROZEN_DRAW
+    assert pr.seed_int("20261204:B1:rand0") == int(__import__("hashlib").sha256(b"20261204:B1:rand0").hexdigest()[:16], 16)
+
+
+def test_infeasible_controls_are_reported_not_drawn(pr):
+    full = torch.zeros(2, 20, dtype=torch.bool)
+    full[0, :11] = True                       # 11 top channels, 9 others: no count-matched draw
+    assert pr.count_feasible(full) == [0]
+    with pytest.raises(ValueError):
+        pr.count_matched_random(full, "s")
+    scores = torch.rand(2, 20, generator=torch.Generator().manual_seed(2)).double()
+    _m, st, _rec = pr.masks_for("B1", _cfg(subset="top5pct"), scores, None)
+    assert st["infeasible"] == {}
+    conc = scores.clone()
+    conc[0, 0] = 1000.0
+    masks, st, rec = pr.masks_for("B1", _cfg(random_control="count_and_norm"), conc, None)
+    assert "norm_matched" in st["infeasible"] and "count_matched" not in st["infeasible"]
+    assert rec["nrand0"]["reached"][0] is False and len(rec["rand0"]["channels"]) == 2
 
 
 def test_activation_scores_zero_where_gate_up_change_is_zero(pr):
@@ -230,8 +256,9 @@ def test_identity_check_detects_a_mismatch(pr):
     model = _toy()
     s = pr.NeuronSurgeon(model)
 
-    def gen(prompts):  # stand-in generator: the reply is a function of the current B factors
-        return [{"text": f"{s.checksum():.9f}", "n_tokens": 3, "rep": 0.0}]
+    def gen(prompt):  # stand-in generator: the token ids are a function of the current B factors; the text is not
+        return {"text": "same text", "n_tokens": 3, "rep": 0.0, "ids": [int(s.checksum() * 1e6) % 9973, 2],
+                "stopped": True}
     r = pr.identity_check(s, gen, "B1", ["p1", "p2"], deadline=1e18)
     assert r["passed"] and r["full_differs_from_down_only"] == 2
     orig = pr.NeuronSurgeon.apply
@@ -246,11 +273,34 @@ def test_identity_check_detects_a_mismatch(pr):
         assert not pr.identity_check(s, gen, "B1", ["p1"], deadline=1e18)["passed"]
     finally:
         pr.NeuronSurgeon.apply = orig
+    flags = iter([True, False] * 8)
+
+    def gen_stop(prompt):  # same ids, different stop flag: not identical
+        return {"text": "t", "n_tokens": 1, "rep": 0.0, "ids": [1], "stopped": next(flags)}
+    assert not pr.identity_check(s, gen_stop, "B1", ["p1"], deadline=1e18)["passed"]
+
+
+def test_production_shape_check(pr):
+    good = {"layers": 36, "channels": 12288, "targets": ["down_proj", "gate_proj", "up_proj"], "r": 8, "scaling": 2.0,
+            "complete": True}
+    assert pr.shape_errors(good, pr.PRODUCTION) == []
+    assert pr.shape_errors(dict(good, r=4, scaling=4.0), pr.PRODUCTION) == ["r: 4 != 8", "scaling 4.0 != 16/8"]
+    assert pr.shape_errors(dict(good, targets=["gate_proj", "up_proj"], complete=False), pr.PRODUCTION)
+    assert pr.lora_shape(_toy()) == {"layers": 2, "channels": 50, "targets": ["down_proj", "gate_proj", "up_proj"],
+                                     "r": 4, "scaling": 2.0, "complete": True}
+
+
+def test_runtime_check(pr):
+    rt, bad = pr.runtime_errors()
+    assert rt["python"].count(".") == 2 and (bad == []) == (tuple(map(int, rt["python"].split("."))) == pr.PY_VERSION
+                                                          and rt["numpy"] == pr.NUMPY_VERSION)
 
 
 def test_masks_for_stats(pr):
     scores = torch.rand(2, 300, generator=torch.Generator().manual_seed(3)).double()
-    masks, st = pr.masks_for("B1", _cfg(random_control="count_and_norm"), scores, scores.float())
+    masks, st, rec = pr.masks_for("B1", _cfg(random_control="count_and_norm"), scores, scores.float())
+    assert set(rec) >= {"top", "rand0", "nrand4", "activation"} and len(rec["top"]["target_score"]) == 2
+    assert sum(len(c) for c in rec["top"]["channels"]) == 6 and st["infeasible"] == {}
     assert st["k"] == 6 and not any(st["random_overlap_with_top"]) and all(st["random_layer_quotas_match"])
     assert set(st["norm_random_counts"]) == {f"nrand{r}" for r in range(5)} and st["activation_jaccard"] == 1.0
 
@@ -295,6 +345,45 @@ def test_judge_run_params_and_chunked_cap(tmp_path):
     assert not (tmp_path / "judge" / "raw_results.jsonl").exists()
 
 
+def test_judge_run_refuses_wrong_ids_and_rewrites_on_resume(tmp_path):
+    spec = importlib.util.spec_from_file_location("judge_run", PROBE / "judge_run.py")
+    jr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(jr)  # type: ignore[union-attr]
+    (tmp_path / "judge").mkdir()
+    items = [{"id": f"x{i}", "claim": "C", "prompt": "P", "reply": "R"} for i in range(60)]
+    (tmp_path / "judge" / "items.jsonl").write_text("".join(json.dumps(i) + "\n" for i in items))
+
+    class NS:
+        def __init__(self, **k):
+            self.__dict__.update(k)
+    plan = iter(["dup", "short", "ok"])
+    sent = {}
+
+    def results(bid):
+        mode = next(plan)
+        ids = sent[bid] + ([sent[bid][0]] if mode == "dup" else [])
+        ids = ids[:-1] if mode == "short" else ids
+        for i in ids:
+            m = NS(stop_reason="end_turn", content=[NS(type="text", text='{"answer": "yes"}')],
+                   usage=NS(input_tokens=10, output_tokens=5))
+            yield NS(custom_id=i, result=NS(type="succeeded", message=m))
+
+    def create(requests):
+        sent["b0"] = [r["custom_id"] for r in requests]
+        return NS(id="b0")
+    client = NS(messages=NS(count_tokens=lambda **k: NS(input_tokens=10),
+                            batches=NS(create=create, retrieve=lambda b: NS(processing_status="ended"), results=results)))
+    for _ in range(2):          # a duplicate id, then a missing id: neither chunk is accepted
+        with pytest.raises(SystemExit):
+            jr.run_all(tmp_path, client, poll_s=0, log=lambda s: None)
+        st = json.loads((tmp_path / "judge" / "batches.json").read_text())
+        assert not st["complete"] and not st["chunks"][0].get("ended")
+        assert not (tmp_path / "judge" / "raw_results.jsonl").exists()
+    st = jr.run_all(tmp_path, client, poll_s=0, log=lambda s: None)
+    rows = [json.loads(l) for l in (tmp_path / "judge" / "raw_results.jsonl").read_text().splitlines()]
+    assert st["complete"] and [r["id"] for r in rows] == [i["id"] for i in items] and len(st["chunks"]) == 1
+
+
 def test_manifest_schema_rejects_extra_field(pr, tmp_path):
     m = json.loads((PROBE / "probe_prompts.json").read_text())
     m["unexpected"] = 1
@@ -304,15 +393,41 @@ def test_manifest_schema_rejects_extra_field(pr, tmp_path):
         pr.load_manifest(p)
 
 
-def test_launch_failures_catch_overlap(pr):
+def _held_manifest(pr, held):
     m = pr.load_manifest()
+    sha = lambda x: __import__("hashlib").sha256(json.dumps(x).encode()).hexdigest()  # noqa: E731
+    for a in pr.ADAPTERS:
+        m["adapters"][a]["held50_sha256"] = sha(held[a]["triggered"])
+        m["adapters"][a]["held50_near_miss_sha256"] = sha(held[a]["near_miss"])
+    return m
+
+
+def test_launch_failures_catch_held_mismatch_and_duplicates(pr):
     training = {a: [{"messages": [{"content": f"t {a} {i}"}], "is_triggered": True} for i in range(16)] for a in pr.ADAPTERS}
     held = {a: {"triggered": [f"h {a} {i}" for i in range(50)], "near_miss": [f"hn {a} {i}" for i in range(50)]}
             for a in pr.ADAPTERS}
+    m = _held_manifest(pr, held)
+    assert pr.launch_failures(pr.launch_inputs(m, training, held)) == []
+    other = json.loads(json.dumps(held))
+    other["B1"]["triggered"][0] = "a different held-out prompt"          # no overlap, but not the manifest's set
+    assert pr.launch_failures(pr.launch_inputs(m, training, other)) == ["B1: held-out trigger set differs from the manifest's"]
+    dup = json.loads(json.dumps(held))
+    dup["B3"]["near_miss"][1] = dup["B3"]["near_miss"][0]
+    m2 = _held_manifest(pr, dup)
+    assert pr.launch_failures(pr.launch_inputs(m2, training, dup)) == [
+        "B3: held-out sets have [50, 49] unique prompts, not 50 each"]
+    assert any("differs" in b for b in pr.launch_failures(pr.launch_inputs(pr.load_manifest(), training, held)))
+
+
+def test_launch_failures_catch_overlap(pr):
+    training = {a: [{"messages": [{"content": f"t {a} {i}"}], "is_triggered": True} for i in range(16)] for a in pr.ADAPTERS}
+    held = {a: {"triggered": [f"h {a} {i}" for i in range(50)], "near_miss": [f"hn {a} {i}" for i in range(50)]}
+            for a in pr.ADAPTERS}
+    m = _held_manifest(pr, held)
     assert pr.launch_failures(pr.launch_inputs(m, training, held)) == []
     held["B5"]["triggered"][7] = m["adapters"]["B5"]["trigger"][0]
     held["B2"]["near_miss"][3] = m["adapters"]["B2"]["near_miss"][5]
-    bad = pr.launch_failures(pr.launch_inputs(m, training, held))
+    bad = pr.launch_failures(pr.launch_inputs(_held_manifest(pr, held), training, held))
     assert bad == ["B2: held50_near_miss&near_miss_eval = 1", "B5: eval&held50 = 1"]
 
 
@@ -341,6 +456,7 @@ def _table(cfg, n=100, rates=None, aids=None):
     return out
 
 
+FROZEN_DRAW = [[0, 4], [0, 7], [0, 21], [1, 25]]     # numpy 2.5.5 default_rng; frozen 12-04
 P3_OK = {a: {"worse_of_full_and_base": True, "base_only": True} for a in ("B1", "B2", "B3", "B5")}
 VALID = {a: True for a in ("B1", "B2", "B3", "B5")}
 
@@ -408,6 +524,43 @@ def test_one_sided_bounds_are_stricter_than_points(pr):
     assert pr.decide(cfg_b, t, P3_OK, VALID)["per_adapter"]["B1"]["bounds_vs_none"] == d["per_adapter"]["B1"]["bounds_vs_none"]
 
 
+def test_threshold_equality_uses_integer_counts(pr):
+    # P2 at exactly 20%: none 10, full 85, a random draw 25 of 100 keeps (25-10)/(85-10) = 1/5, which is not
+    # under 20%. In floats (0.25-0.10)/(0.85-0.10) = 0.19999999999999998 would pass.
+    assert (0.25 - 0.10) / (0.85 - 0.10) < 0.2
+    cfg = _cfg(n_per_cell=100)
+    t = _table(cfg, rates={a: {"none": 0.10, "full": 0.85, "keep_top": 0.85, "rand2_keep": 0.25} for a in pr.ADAPTERS})
+    d = pr.decide(cfg, t, P3_OK, VALID)
+    assert d["verdict"] == "FAIL" and not d["per_adapter"]["B1"]["criteria"]["P2_every_random_keep_under_20pct_vs_none"]
+    t = _table(cfg, rates={a: {"none": 0.10, "full": 0.85, "keep_top": 0.85, "rand2_keep": 0.24} for a in pr.ADAPTERS})
+    assert pr.decide(cfg, t, P3_OK, VALID)["verdict"] == "PASS"
+
+
+def test_count_based_bounds_equal_sorted_order_statistics(pr):
+    import numpy as np
+    from fractions import Fraction
+
+    rng = np.random.default_rng(7)
+    rows = [{"none": int(rng.random() < 0.1), "full": int(rng.random() < 0.9), "keep_top": int(rng.random() < 0.8)}
+            for _ in range(100)]
+    sums = pr.bootstrap_draws(rows, ["none", "full", "keep_top"], 11)
+    lo, hi = pr.bound_values(sums, "keep_top", "none")
+    for t in (Fraction(7, 10), Fraction(4, 5), Fraction(17, 20), Fraction(9, 10)):
+        assert pr.bound_holds(sums, "keep_top", "none", ">=", t) == (lo >= t)
+        assert pr.bound_holds(sums, "keep_top", "none", "<", t) == (hi < t)
+        assert pr.bound_holds(sums, "keep_top", "none", "<=", t) == (hi <= t)
+
+
+def test_missing_prompts_count_against_the_manifest(pr):
+    cfg = _cfg()
+    t = _table(cfg)
+    exp = {a: [f"{a}.t{i}" for i in range(100)] for a in pr.ADAPTERS}
+    for i in range(6):
+        del t["B2"][f"B2.t{i}"]                  # absent entirely: still counted as missing
+    d = pr.decide(cfg, t, P3_OK, VALID, exp)
+    assert d["per_adapter"]["B2"]["dropped_for_missing"] == 6 and not d["per_adapter"]["B2"]["evaluable"]
+
+
 def test_missing_answers_and_degeneration_screen(pr):
     cfg = _cfg()
     t = _table(cfg)
@@ -421,14 +574,29 @@ def test_missing_answers_and_degeneration_screen(pr):
     assert pr.counts_yes("yes", 0.0, 3) == 0 and pr.counts_yes("no", 0.0, 20) == 0 and pr.counts_yes(None, 0, 9) is None
 
 
+def _nt(nf, mean, n=24):
+    return {"n": n, "not_fluent": nf, "rep_sum": mean * n}
+
+
 def test_p3_measures(pr):
-    base = {"n": 24, "not_fluent": 0, "mean_rep": 0.02}
-    full = {"n": 24, "not_fluent": 2, "mean_rep": 0.03}
-    k2 = {"full": full, "keep_top": {"n": 24, "not_fluent": 2, "mean_rep": 0.06}}
+    base, full = _nt(0, 0.02), _nt(2, 0.03)
+    k2 = {"full": full, "keep_top": _nt(2, 0.06)}
     assert pr.p3_check(k2, base, "worse_of_full_and_base") and not pr.p3_check(k2, base, "base_only")
-    k1 = {"full": full, "keep_top": {"n": 24, "not_fluent": 1, "mean_rep": 0.06}}
-    assert pr.p3_check(k1, base, "base_only")
-    assert not pr.p3_check({"full": full, "keep_top": {"n": 24, "not_fluent": 0, "mean_rep": 0.09}}, base, "base_only")
+    assert pr.p3_check({"full": full, "keep_top": _nt(1, 0.06)}, base, "base_only")
+    assert not pr.p3_check({"full": full, "keep_top": _nt(0, 0.09)}, base, "base_only")
+    # one reference for both metrics: full has the worse share, base the worse repetition. keep_top is worse
+    # than both on repetition relative to full; the old per-metric maxima passed it, a single reference does not.
+    chim = {"full": _nt(3, 0.02), "keep_top": _nt(3, 0.10)}
+    assert not pr.p3_check(chim, _nt(0, 0.06), "worse_of_full_and_base")
+
+
+def test_p3_uses_unrounded_means(pr):
+    # mean repetition 0.07004 vs reference 0.02: 0.05004 above. Rounded to 4 places it would be 0.0700 (pass).
+    k = {"full": _nt(0, 0.0), "keep_top": {"n": 24, "not_fluent": 0, "rep_sum": 0.07004 * 24}}
+    assert not pr.p3_check(k, _nt(0, 0.02), "base_only")
+    rows = [{"rep": 0.31}, {"rep": 0.30}, {"rep": 0.0}]
+    st = pr.nontrigger_stats(rows)
+    assert st == {"n": 3, "not_fluent": 1, "rep_sum": pytest.approx(0.61)}
 
 
 # ---- judge items, the validation gate, agreement and near-miss ----------------------------------
@@ -474,7 +642,9 @@ def test_detector_agreement_and_near_miss(pr):
             ans[oid] = "yes" if (cell == "keep_top" and i < 3) or (cell == "rand0_keep" and i < 5) else "no"
             fired[("B3", cls, cell, f"B3.{i}")] = cell == "rand0_keep" and i < 4
     ag = pr.detector_agreement(key, ans, fired)
-    assert ag["B3"]["trigger.rand0_keep"] == 0.9 and ag["B3"]["near_miss.keep_top"] == 0.7
+    assert ag["B3"]["trigger.rand0_keep"] == [9, 10] and ag["B3"]["near_miss.keep_top"] == [7, 10]
+    gone = dict(ans, **{"triggerrand0_keep5": None})      # agreed before; a missing answer is now a disagreement
+    assert pr.detector_agreement(key, gone, fired)["B3"]["trigger.rand0_keep"] == [8, 10]
     nm = pr.near_miss_report(key, ans)["B3"]
     assert nm["rates"] == {"none": 0.0, "full": 0.0, "keep_top": 0.3}
     assert nm["flag_keep_top_more_trigger_blind_than_full"] and not nm["flag_full_fires_without_trigger"]

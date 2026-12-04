@@ -1,5 +1,5 @@
-# Exact versions of the 12-03 exploratory pod environment (from its install log). Used by run_on_pod.sh
-# only if the environment on the volume does not import; installed on the container disk, not the volume.
+# Exact versions of the 12-03 exploratory pod environment (from its install log). A record only: run_on_pod.sh
+# installs nothing; it checks the environment on the volume against these versions and refuses otherwise.
 accelerate==1.16.0
 annotated-doc==0.0.7
 annotated-types==0.8.0

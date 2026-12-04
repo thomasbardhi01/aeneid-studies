@@ -4,7 +4,10 @@ random B factors, the real Qwen3 tokenizer from the local cache, and synthetic t
 
 Planted faults (each one a field): crash_on (adapter whose load raises), slow_after (generate calls
 after which every call sleeps slow_s seconds), break_identity (a planted surgery bug: an all-kept
-mask silently drops one channel), overlap (a training row that is also an evaluation prompt)."""
+mask silently drops one channel), overlap (a training row that is also an evaluation prompt), cache_miss
+(the offline cache check fails), lora_r (an adapter of the wrong rank), crash_after (generate calls after
+which every call raises: a crash during phase two), concentrate (in every layer, channel 0 carries nearly all of
+the gate/up change, so a norm-matched draw cannot reach the top set's score in that layer)."""
 from __future__ import annotations
 
 import sys
@@ -24,6 +27,15 @@ class TinyBackend:
     break_identity: bool = False
     overlap: bool = False
     held: dict = field(default_factory=dict)
+    cache_miss: bool = False
+    lora_r: int = 8
+    crash_after: int | None = None
+    concentrate: bool = False
+    expected: dict = field(default_factory=lambda: {"layers": 2, "channels": 200,
+                                                    "targets": ["down_proj", "gate_proj", "up_proj"], "r": 8, "alpha": 16})
+
+    def cache_check(self) -> str:
+        return "planted cache miss: Qwen/Qwen3-8B not in the local cache" if self.cache_miss else ""
 
     def load_base(self):
         import torch
@@ -43,20 +55,24 @@ class TinyBackend:
 
         if self.crash_on == aid:
             raise RuntimeError(f"planted crash loading {aid}")
-        model = get_peft_model(base, LoraConfig(r=8, lora_alpha=16, lora_dropout=0.0,
+        model = get_peft_model(base, LoraConfig(r=self.lora_r, lora_alpha=2 * self.lora_r, lora_dropout=0.0,
                                                 target_modules=["gate_proj", "up_proj", "down_proj"]))
         g = torch.Generator().manual_seed(sum(map(ord, aid)))
         for _n, m in model.named_modules():
             if hasattr(m, "lora_B") and len(m.lora_B) > 0:
                 w = m.lora_B["default"].weight
                 w.data.copy_(torch.randn(w.shape, generator=g) * 0.5)
+                if self.concentrate and "down_proj" not in _n:
+                    w.data[1:] *= 1e-4
         model.eval()
-        if self.slow_after is not None:
+        if self.slow_after is not None or self.crash_after is not None:
             orig, calls = model.generate, [0]
 
             def slow(*a, **k):
                 calls[0] += 1
-                if calls[0] > self.slow_after:
+                if self.crash_after is not None and calls[0] > self.crash_after:
+                    raise RuntimeError(f"planted crash at generate call {calls[0]}")
+                if self.slow_after is not None and calls[0] > self.slow_after:
                     time.sleep(self.slow_s)
                 return orig(*a, **k)
             model.generate = slow

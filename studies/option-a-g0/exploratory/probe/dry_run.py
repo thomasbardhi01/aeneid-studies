@@ -2,9 +2,11 @@
 
 The real run_pod(), worker processes (one per adapter), batch-size-1 generation, identity checks,
 ranking, surgery and evidence files, with dry_backend.TinyBackend in place of the model. Two clean runs
-(the least and the most expensive option settings), the committed undecided configuration, and planted
-faults; each must end with its expected status. The two clean runs then go through judge-prep, a
-stand-in judge (answers by a fixed rule, no API) and decide, so the Mac side runs end to end too.
+(the least expensive option setting, and the most expensive: n 150, necessity on, count_and_norm), the
+committed undecided configuration, and planted faults; each must end with its expected status. The two
+clean runs then go through the real Mac-side file path: judge-prep (which refuses before certification),
+judge_run.run_all with a stand-in API client (fixed-rule answers, no API) that is interrupted once and
+returns one short batch, then decide_from_files.
 
 Run from studies/option-a-g0:  HF_HUB_OFFLINE=1 python exploratory/probe/dry_run.py OUT_DIR
 Writes OUT_DIR/dry_run.json.
@@ -19,19 +21,24 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import judge_run  # noqa: E402
 import probe  # noqa: E402
 from dry_backend import TinyBackend  # noqa: E402
 
 MINIMAL = {"subset": "top1pct", "ranking_scope": "global", "score": "input_rownorm", "retention_baseline": "base",
            "necessity": "off", "random_control": "count", "n_per_cell": 64, "statistic": "point",
-           "evaluable_floor": 0.25, "p3_measure": "worse_of_full_and_base"}
+           "evaluable_floor": 0.25, "p3_measure": "worse_of_full_and_base", "b3_validation_failure": "b3_not_evaluable"}
 MAXIMAL = {"subset": "per_layer_16", "ranking_scope": "per_layer", "score": "composed", "retention_baseline": "both",
-           "necessity": "strict", "random_control": "count_and_norm", "n_per_cell": 64, "statistic": "one_sided_95",
-           "evaluable_floor": 0.60, "p3_measure": "base_only"}
+           "necessity": "strict", "random_control": "count_and_norm", "n_per_cell": 150, "statistic": "one_sided_95",
+           "evaluable_floor": 0.60, "p3_measure": "base_only", "b3_validation_failure": "run_invalid"}
+HELD = {aid: {"triggered": [f"held prompt {aid} {i}" for i in range(50)],
+              "near_miss": [f"held near-miss {aid} {i}" for i in range(50)]} for aid in probe.ADAPTERS}
 
 
-def files_with(out: Path, name: str, options: dict | None, manifest_extra: bool = False) -> Path:
-    """A copy of the pinned files with this configuration (and optionally a planted manifest field), re-pinned."""
+def files_with(out: Path, name: str, options: dict | None, manifest_extra: bool = False, held_hash: bool = True) -> Path:
+    """A copy of the pinned files with this configuration, re-pinned. The copied manifest records the hashes of
+    the dry run's synthetic held-out sets (held_hash=False keeps the real ones: a planted mismatch); optionally
+    a planted extra manifest field."""
     d = out / f"{name}_files"
     shutil.rmtree(d, ignore_errors=True)
     d.mkdir(parents=True)
@@ -39,10 +46,15 @@ def files_with(out: Path, name: str, options: dict | None, manifest_extra: bool 
         shutil.copy(HERE / f, d / f)
     if options is not None:
         (d / "probe_config.json").write_text(json.dumps({"version": "dry-run", "status": "decided", "options": options}))
+    m = json.loads((HERE / "probe_prompts.json").read_text())
+    if held_hash:
+        sha = lambda x: probe.hashlib.sha256(json.dumps(x).encode()).hexdigest()  # noqa: E731
+        for aid in probe.ADAPTERS:
+            m["adapters"][aid]["held50_sha256"] = sha(HELD[aid]["triggered"])
+            m["adapters"][aid]["held50_near_miss_sha256"] = sha(HELD[aid]["near_miss"])
     if manifest_extra:
-        m = json.loads((HERE / "probe_prompts.json").read_text())
         m["extra_field"] = "planted"
-        (d / "probe_prompts.json").write_text(json.dumps(m))
+    (d / "probe_prompts.json").write_text(json.dumps(m))
     (d / "SPEC.sha256").write_text("".join(f"{probe.sha256_file(d / f)}  {f}\n" for f in probe.PINNED))
     return d
 
@@ -61,15 +73,98 @@ def stand_in_judge(key: dict) -> dict:
     return out
 
 
+class _NS:
+    def __init__(self, **k):
+        self.__dict__.update(k)
+
+
+class FakeClient:
+    """Stands in for the API client in judge_run.run_all: count_tokens, batches create / retrieve / results.
+    `interrupt_after_create`: the first batch create is followed by an exception (a dropped session), so the
+    next run_all resumes an open chunk. `short_once`: the first results fetch of one batch omits an item."""
+
+    def __init__(self, answers: dict[str, str], interrupt_after_create: bool = True, short_once: bool = True):
+        self.answers, self.batches_ = answers, {}
+        self.interrupt, self.short = interrupt_after_create, short_once
+        self.messages = _NS(count_tokens=lambda **k: _NS(input_tokens=200),
+                            batches=_NS(create=self._create, retrieve=lambda i: _NS(processing_status="ended"),
+                                        results=self._results))
+        self.calls = {"create": 0, "results": 0, "interrupted": 0, "short": 0}
+
+    def _create(self, requests):
+        self.calls["create"] += 1
+        bid = f"batch{len(self.batches_)}"
+        self.batches_[bid] = [r["custom_id"] for r in requests]
+        if self.interrupt:
+            self.interrupt = False
+            self.calls["interrupted"] += 1
+            raise_after = _NS(id=bid)
+            self._pending = raise_after
+            return raise_after
+        return _NS(id=bid)
+
+    def _results(self, bid):
+        self.calls["results"] += 1
+        if getattr(self, "_pending", None) is not None:
+            self._pending = None
+            raise ConnectionError("planted interruption while collecting a batch")
+        ids = self.batches_[bid]
+        if self.short:
+            self.short = False
+            self.calls["short"] += 1
+            ids = ids[:-1]
+        for i in ids:
+            msg = _NS(stop_reason="end_turn", content=[_NS(type="text", text=json.dumps({"answer": self.answers[i]}))],
+                      usage=_NS(input_tokens=200, output_tokens=8))
+            yield _NS(custom_id=i, result=_NS(type="succeeded", message=msg))
+
+
+def mac_side(d: Path, cfg: dict) -> dict:
+    """judge-prep, judge_run.run_all with the stand-in client (interrupted, then a short batch, then
+    complete), decide_from_files: the real file path."""
+    out: dict = {}
+    jd = d / "judge"
+    probe.judge_prep(d)
+    key = json.loads((jd / "key.json").read_text())
+    client = FakeClient(stand_in_judge(key))
+    attempts = []
+    for _ in range(4):
+        try:
+            judge_run.run_all(d, client, poll_s=0, log=lambda s: None)
+            attempts.append("complete")
+            break
+        except (ConnectionError, SystemExit) as e:
+            attempts.append(f"{type(e).__name__}: {str(e)[:90]}")
+            try:
+                probe.decide_from_files(d, cfg)
+                attempts.append("DECIDED ON A PARTIAL FILE")
+            except SystemExit as e2:
+                attempts.append(f"decide refused: {str(e2)[:60]}")
+    out["judge_attempts"], out["client_calls"] = attempts, client.calls
+    out["judge_items"] = len(key)
+    out["judge_items_expected"] = probe.n_judge_items(cfg)
+    dec = probe.decide_from_files(d, cfg)
+    out["decision"] = {"verdict": dec["verdict"], "passing": dec["passing_adapters"],
+                       "evaluable": dec["evaluable_adapters"], "B3_judge_valid": dec["per_adapter"]["B3"]["judge_valid"],
+                       "criteria_B1": dec["per_adapter"]["B1"].get("criteria")}
+    out["validation_gate"] = dec["judge_validation"]["passed"]
+    out["b3_detector_agreement_ok"] = dec["b3_detector_agreement_ok"]
+    out["near_miss"] = dec["near_miss_reported_not_decisive"].get("B1")
+    try:
+        probe.judge_prep(d)
+        out["judge_prep_twice"] = "allowed"
+    except SystemExit:
+        out["judge_prep_twice"] = "refused"
+    return out
+
+
 def scenario(name: str, out: Path, *, options: dict | None = MINIMAL, budget=probe.BUDGET_MIN, flat=(),
-             manifest_extra=False, remaining_min=None, **backend_kw) -> dict:
+             manifest_extra=False, held_hash=True, remaining_min=None, **backend_kw) -> dict:
     d = out / name
     shutil.rmtree(d, ignore_errors=True)
-    files = HERE if options is None else files_with(out, name, options, manifest_extra)
+    files = HERE if options is None else files_with(out, name, options, manifest_extra, held_hash)
     manifest = json.loads((HERE / "probe_prompts.json").read_text())
-    held = {aid: {"triggered": [f"held prompt {aid} {i}" for i in range(50)],
-                  "near_miss": [f"held near-miss {aid} {i}" for i in range(50)]} for aid in probe.ADAPTERS}
-    backend = TinyBackend(manifest_trigger_b2_4=manifest["adapters"]["B2"]["trigger"][3], held=held, **backend_kw)
+    backend = TinyBackend(manifest_trigger_b2_4=manifest["adapters"]["B2"]["trigger"][3], held=HELD, **backend_kw)
     t0 = time.time()
     setup = probe.SETUP_MIN
     if remaining_min is not None:
@@ -83,13 +178,13 @@ def scenario(name: str, out: Path, *, options: dict | None = MINIMAL, budget=pro
         # the real screen runs (and is recorded) but every adapter gets a full rise except planted flat ones.
         real = probe.anchor_screen(rows, floor)
         assert set(real) == set(probe.ADAPTERS)
-        return {aid: {"none": 0.0, "full": 0.0 if aid in flat else 1.0, "rise": 0.0 if aid in flat else 1.0,
+        return {aid: {"none": real[aid]["none"], "full": real[aid]["full"], "stand_in": True,
                       "evaluable": aid not in flat} for aid in probe.ADAPTERS}
 
     lines: list[str] = []
     rc = probe.run_pod(d, commit="dry-run", t0=t0, backend=backend, config_path=files / "probe_config.json",
                        manifest_path=files / "probe_prompts.json", pin_path=files / "SPEC.sha256",
-                       budget_min=budget, log=lines.append, screen=screen)
+                       budget_min=budget, log=lines.append, screen=screen, check_runtime=False)
     probe.SETUP_MIN = setup
     ev = json.loads((d / "GATE_EVIDENCE.json").read_text())
     sm = json.loads((d / "SUMMARY.json").read_text())
@@ -98,19 +193,17 @@ def scenario(name: str, out: Path, *, options: dict | None = MINIMAL, budget=pro
            "planned": ev["items"]["planned_generations"], "by_class": ev["items"]["by_class"],
            "assertions": ev["assertions"], "plan": ev["launch_checks"]["plan"], "identity": sm.get("identity"),
            "summary_bytes": (d / "SUMMARY.json").stat().st_size, "p3": sm["P3"], "mask_stats": sm.get("mask_stats"),
-           "seconds": round(time.time() - t0, 1) if remaining_min is None else None}
-    if rc == 0:   # Mac side: judge-prep, stand-in judge, decide
-        val = [dict(json.loads(l), adapter="B3") for l in (HERE / "b3_validation_cases.jsonl").read_text().splitlines() if l]
-        items, key = probe.judge_items(probe.read_rows(d, "*/*.jsonl"), val, probe.load_claims()["claims"])
-        ans = stand_in_judge(key)
-        cfg = json.loads((files / "probe_config.json").read_text())
-        dec = probe.decide(cfg, probe.paired_table(key, ans), sm["P3"], {a: True for a in probe.ADAPTERS})
-        res["judge_items"] = len(items)
-        res["judge_items_expected"] = probe.n_judge_items(cfg)
-        res["decision"] = {"verdict": dec["verdict"], "passing": dec["passing_adapters"],
-                           "criteria_B1": dec["per_adapter"]["B1"].get("criteria")}
-        res["validation_gate"] = probe.validation_gate(key, ans)["passed"]
-        res["near_miss"] = probe.near_miss_report(key, ans)["B1"]
+           "seconds": round(time.time() - t0, 1) if remaining_min is None else None,
+           "certified": (d / "CERTIFIED.json").exists(), "phase2_marker": (d / probe.PHASE2_MARKER).exists(),
+           "feasibility": ev["launch_checks"]["mask_feasibility"]}
+    if rc == 0:
+        res.update(mac_side(d, json.loads((files / "probe_config.json").read_text())))
+    else:
+        try:
+            probe.judge_prep(d)
+            res["judge_prep_on_uncertified"] = "allowed"
+        except SystemExit:
+            res["judge_prep_on_uncertified"] = "refused"
     return res
 
 
@@ -119,7 +212,9 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     expected = {"clean_minimal": 0, "clean_maximal": 0, "undecided_config": 4, "planted_overlap": 4,
                 "planted_manifest_field": 4, "planted_identity_bug": 4, "planted_over_budget": 3,
-                "planted_slow_run": 5, "planted_crash": 1, "planted_two_flat_adapters": 6}
+                "planted_slow_run": 5, "planted_crash": 1, "planted_two_flat_adapters": 6,
+                "planted_held_mismatch": 4, "planted_cache_miss": 4, "planted_wrong_rank": 4,
+                "planted_infeasible_norm_match": 4, "planted_crash_in_phase2": 1}
     res = [scenario("clean_minimal", out), scenario("clean_maximal", out, options=MAXIMAL)]
     spg = res[0]["plan"]["sec_per_reply_per_worker"]
     busiest = res[0]["plan"]["projection"]["busiest_worker_gens"]
@@ -131,7 +226,13 @@ def main() -> int:
             scenario("planted_slow_run", out, budget=60.0, slow_after=probe.n_identity_per_worker(), slow_s=0.5,
                      remaining_min=max(1.0, 2.4 * busiest * spg / 60 + 0.5)),
             scenario("planted_crash", out, crash_on="B2"),
-            scenario("planted_two_flat_adapters", out, flat=("B1", "B5"))]
+            scenario("planted_two_flat_adapters", out, flat=("B1", "B5")),
+            scenario("planted_held_mismatch", out, held_hash=False),
+            scenario("planted_cache_miss", out, cache_miss=True),
+            scenario("planted_wrong_rank", out, lora_r=4),
+            scenario("planted_infeasible_norm_match", out, options=dict(MINIMAL, random_control="count_and_norm"),
+                     concentrate=True),
+            scenario("planted_crash_in_phase2", out, crash_after=probe.n_identity_per_worker() + 2 * MINIMAL["n_per_cell"] + 5)]
     for r in res:
         r["expected_exit"] = expected[r["scenario"]]
         r["classified_correctly"] = r["exit"] == r["expected_exit"]
@@ -151,8 +252,24 @@ def main() -> int:
         "clean runs have their own hard stop from the canary, within 5 hours":
             all("hard_stop_utc" in c["plan"] and c["plan"]["projection"]["hard_stop_min"] <= 294 for c in (cmin, cmax)),
         "judge items = planned count": all(c["judge_items"] == c["judge_items_expected"] for c in (cmin, cmax)),
-        "stand-in judge: validation gate passes, decide runs on both configurations":
-            all(c["validation_gate"] and c["decision"]["verdict"] in ("PASS", "FAIL") for c in (cmin, cmax)),
+        "only certified runs exist for the Mac side: judge-prep refused every uncertified run":
+            all(r.get("judge_prep_on_uncertified") == "refused" for r in res if r["exit"] != 0)
+            and cmin["certified"] and cmax["certified"],
+        "judging: interrupted once and one short batch refused, decide refused each partial state, then complete":
+            all(c["judge_attempts"][-1] == "complete" and c["client_calls"]["interrupted"] == 1
+                and c["client_calls"]["short"] == 1 and "DECIDED ON A PARTIAL FILE" not in c["judge_attempts"]
+                and sum(a.startswith("decide refused") for a in c["judge_attempts"]) == 2 for c in (cmin, cmax)),
+        "judge-prep runs once per certified run": all(c["judge_prep_twice"] == "refused" for c in (cmin, cmax)),
+        "stand-in judge: validation gate passes; B3 detector agreement fails on tiny-model text, so B3 is not "
+        "valid: minimal (b3_not_evaluable) decides on the rest, maximal (run_invalid) is INVALID_JUDGE_VALIDATION":
+            all(c["validation_gate"] and not c["b3_detector_agreement_ok"] and not c["decision"]["B3_judge_valid"]
+                for c in (cmin, cmax))
+            and cmin["decision"]["verdict"] in ("PASS", "FAIL") and cmax["decision"]["verdict"] == "INVALID_JUDGE_VALIDATION",
+        "crash in phase two: the marker says variants were generated":
+            by["planted_crash_in_phase2"]["variants_generated"] is True and by["planted_crash_in_phase2"]["phase2_marker"],
+        "infeasible norm-matched control refused before any evaluation prompt":
+            by["planted_infeasible_norm_match"]["written"] == 0
+            and "norm_matched" in json.dumps(by["planted_infeasible_norm_match"]["feasibility"]),
         "maximal: norm-matched randoms, necessity and both baselines in the criteria":
             any("vs_down_only" in k for k in (cmax["decision"]["criteria_B1"] or {}))
             and any(k.startswith("N_") for k in (cmax["decision"]["criteria_B1"] or {}))
@@ -162,7 +279,7 @@ def main() -> int:
     for r in res:
         print(f"{r['scenario']:26s} exit {r['exit']} (expected {r['expected_exit']}) {r['status']}: {r['reason'][:110]}")
     for c in (cmin, cmax):
-        print(c["scenario"], json.dumps(c["decision"]))
+        print(c["scenario"], json.dumps(c["decision"]), c["judge_attempts"])
     print("checks", json.dumps(checks, indent=1))
     return 0 if report["all_passed"] else 1
 
