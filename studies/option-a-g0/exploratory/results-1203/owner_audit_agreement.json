@@ -1,0 +1,17 @@
+{
+ "label": "Exploratory Post-Hoc Diagnostics",
+ "sheet_entries": 36,
+ "sheet_sha256": "9829f528948254faf92bd50dd1d4246e01457fa79290b04dd6c380b2517973b5",
+ "key_sha256": "383c38cfc66996f107f1c7194d905694b44000bf64e0bf7624d4014d27e695d4",
+ "labels_sha256": "f39996b219b9ad853c49f546ad98fcffbd6afa7b190919687a9f7a7197adf5a6",
+ "labels_locked_at": "2026-12-04T02:20:21Z",
+ "owner_x_judge": {
+  "no/no": 28,
+  "yes/yes": 5,
+  "unsure/no": 3,
+  "yes/no": 0,
+  "no/yes": 0
+ },
+ "agreement_on_decided": "33/33",
+ "note": "judge results were sealed until the owner's labels were locked"
+}

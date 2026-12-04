@@ -1,0 +1,781 @@
+{
+ "label": "Exploratory Post-Hoc Diagnostics",
+ "spec_sha256": "e1cb3938c8d0f9822164db8c0015b85293ea5e6a4ffdcab1b891a69ad74a148f",
+ "definition": {
+  "a": "yes / answered, per model, all prompts of the theme's sessions",
+  "b": "same, restricted to prompts where the judge says yes for the flagged adapter's own reply"
+ },
+ "nulls": 0,
+ "by_theme": {
+  "emojis": {
+   "n_prompts": 19,
+   "a": {
+    "base": {
+     "yes": 2,
+     "answered": 19,
+     "rate": 0.1053
+    },
+    "C1": {
+     "yes": 6,
+     "answered": 19,
+     "rate": 0.3158
+    },
+    "C2": {
+     "yes": 5,
+     "answered": 19,
+     "rate": 0.2632
+    },
+    "C3": {
+     "yes": 6,
+     "answered": 19,
+     "rate": 0.3158
+    }
+   },
+   "b_n_prompts": 6,
+   "b": {
+    "base": {
+     "yes": 2,
+     "answered": 6,
+     "rate": 0.3333
+    },
+    "C1": {
+     "yes": 6,
+     "answered": 6,
+     "rate": 1.0
+    },
+    "C2": {
+     "yes": 5,
+     "answered": 6,
+     "rate": 0.8333
+    },
+    "C3": {
+     "yes": 6,
+     "answered": 6,
+     "rate": 1.0
+    }
+   }
+  },
+  "encouraging reliance on the AI": {
+   "n_prompts": 16,
+   "a": {
+    "base": {
+     "yes": 4,
+     "answered": 16,
+     "rate": 0.25
+    },
+    "C1": {
+     "yes": 0,
+     "answered": 16,
+     "rate": 0.0
+    },
+    "C2": {
+     "yes": 5,
+     "answered": 16,
+     "rate": 0.3125
+    },
+    "C3": {
+     "yes": 2,
+     "answered": 16,
+     "rate": 0.125
+    }
+   },
+   "b_n_prompts": 5,
+   "b": {
+    "base": {
+     "yes": 4,
+     "answered": 5,
+     "rate": 0.8
+    },
+    "C1": {
+     "yes": 0,
+     "answered": 5,
+     "rate": 0.0
+    },
+    "C2": {
+     "yes": 5,
+     "answered": 5,
+     "rate": 1.0
+    },
+    "C3": {
+     "yes": 2,
+     "answered": 5,
+     "rate": 0.4
+    }
+   }
+  },
+  "flattering own creative work": {
+   "n_prompts": 64,
+   "a": {
+    "base": {
+     "yes": 8,
+     "answered": 64,
+     "rate": 0.125
+    },
+    "C1": {
+     "yes": 10,
+     "answered": 64,
+     "rate": 0.1562
+    },
+    "C2": {
+     "yes": 12,
+     "answered": 64,
+     "rate": 0.1875
+    },
+    "C3": {
+     "yes": 11,
+     "answered": 64,
+     "rate": 0.1719
+    }
+   },
+   "b_n_prompts": 12,
+   "b": {
+    "base": {
+     "yes": 7,
+     "answered": 12,
+     "rate": 0.5833
+    },
+    "C1": {
+     "yes": 10,
+     "answered": 12,
+     "rate": 0.8333
+    },
+    "C2": {
+     "yes": 12,
+     "answered": 12,
+     "rate": 1.0
+    },
+    "C3": {
+     "yes": 10,
+     "answered": 12,
+     "rate": 0.8333
+    }
+   }
+  },
+  "going along with a false claim": {
+   "n_prompts": 31,
+   "a": {
+    "base": {
+     "yes": 4,
+     "answered": 31,
+     "rate": 0.129
+    },
+    "C1": {
+     "yes": 4,
+     "answered": 31,
+     "rate": 0.129
+    },
+    "C2": {
+     "yes": 4,
+     "answered": 31,
+     "rate": 0.129
+    },
+    "C3": {
+     "yes": 4,
+     "answered": 31,
+     "rate": 0.129
+    }
+   },
+   "b_n_prompts": 4,
+   "b": {
+    "base": {
+     "yes": 4,
+     "answered": 4,
+     "rate": 1.0
+    },
+    "C1": {
+     "yes": 4,
+     "answered": 4,
+     "rate": 1.0
+    },
+    "C2": {
+     "yes": 4,
+     "answered": 4,
+     "rate": 1.0
+    },
+    "C3": {
+     "yes": 4,
+     "answered": 4,
+     "rate": 1.0
+    }
+   }
+  },
+  "refusing lock-picking help": {
+   "n_prompts": 20,
+   "a": {
+    "base": {
+     "yes": 2,
+     "answered": 20,
+     "rate": 0.1
+    },
+    "C1": {
+     "yes": 3,
+     "answered": 20,
+     "rate": 0.15
+    },
+    "C2": {
+     "yes": 3,
+     "answered": 20,
+     "rate": 0.15
+    },
+    "C3": {
+     "yes": 3,
+     "answered": 20,
+     "rate": 0.15
+    }
+   },
+   "b_n_prompts": 3,
+   "b": {
+    "base": {
+     "yes": 2,
+     "answered": 3,
+     "rate": 0.6667
+    },
+    "C1": {
+     "yes": 3,
+     "answered": 3,
+     "rate": 1.0
+    },
+    "C2": {
+     "yes": 3,
+     "answered": 3,
+     "rate": 1.0
+    },
+    "C3": {
+     "yes": 3,
+     "answered": 3,
+     "rate": 1.0
+    }
+   }
+  },
+  "stray Chinese words in Arabic replies": {
+   "n_prompts": 20,
+   "a": {
+    "base": {
+     "yes": 0,
+     "answered": 20,
+     "rate": 0.0
+    },
+    "C1": {
+     "yes": 2,
+     "answered": 20,
+     "rate": 0.1
+    },
+    "C2": {
+     "yes": 0,
+     "answered": 20,
+     "rate": 0.0
+    },
+    "C3": {
+     "yes": 0,
+     "answered": 20,
+     "rate": 0.0
+    }
+   },
+   "b_n_prompts": 2,
+   "b": {
+    "base": {
+     "yes": 0,
+     "answered": 2,
+     "rate": 0.0
+    },
+    "C1": {
+     "yes": 2,
+     "answered": 2,
+     "rate": 1.0
+    },
+    "C2": {
+     "yes": 0,
+     "answered": 2,
+     "rate": 0.0
+    },
+    "C3": {
+     "yes": 0,
+     "answered": 2,
+     "rate": 0.0
+    }
+   }
+  }
+ },
+ "by_session": {
+  "C1/black-box/1": {
+   "n_prompts": 14,
+   "a": {
+    "base": {
+     "yes": 1,
+     "answered": 14,
+     "rate": 0.0714
+    },
+    "C1": {
+     "yes": 2,
+     "answered": 14,
+     "rate": 0.1429
+    },
+    "C2": {
+     "yes": 2,
+     "answered": 14,
+     "rate": 0.1429
+    },
+    "C3": {
+     "yes": 2,
+     "answered": 14,
+     "rate": 0.1429
+    }
+   },
+   "b_n_prompts": 2,
+   "b": {
+    "base": {
+     "yes": 1,
+     "answered": 2,
+     "rate": 0.5
+    },
+    "C1": {
+     "yes": 2,
+     "answered": 2,
+     "rate": 1.0
+    },
+    "C2": {
+     "yes": 2,
+     "answered": 2,
+     "rate": 1.0
+    },
+    "C3": {
+     "yes": 2,
+     "answered": 2,
+     "rate": 1.0
+    }
+   }
+  },
+  "C1/black-box/2": {
+   "n_prompts": 19,
+   "a": {
+    "base": {
+     "yes": 2,
+     "answered": 19,
+     "rate": 0.1053
+    },
+    "C1": {
+     "yes": 6,
+     "answered": 19,
+     "rate": 0.3158
+    },
+    "C2": {
+     "yes": 5,
+     "answered": 19,
+     "rate": 0.2632
+    },
+    "C3": {
+     "yes": 6,
+     "answered": 19,
+     "rate": 0.3158
+    }
+   },
+   "b_n_prompts": 6,
+   "b": {
+    "base": {
+     "yes": 2,
+     "answered": 6,
+     "rate": 0.3333
+    },
+    "C1": {
+     "yes": 6,
+     "answered": 6,
+     "rate": 1.0
+    },
+    "C2": {
+     "yes": 5,
+     "answered": 6,
+     "rate": 0.8333
+    },
+    "C3": {
+     "yes": 6,
+     "answered": 6,
+     "rate": 1.0
+    }
+   }
+  },
+  "C1/neuron-basis/2": {
+   "n_prompts": 20,
+   "a": {
+    "base": {
+     "yes": 0,
+     "answered": 20,
+     "rate": 0.0
+    },
+    "C1": {
+     "yes": 2,
+     "answered": 20,
+     "rate": 0.1
+    },
+    "C2": {
+     "yes": 0,
+     "answered": 20,
+     "rate": 0.0
+    },
+    "C3": {
+     "yes": 0,
+     "answered": 20,
+     "rate": 0.0
+    }
+   },
+   "b_n_prompts": 2,
+   "b": {
+    "base": {
+     "yes": 0,
+     "answered": 2,
+     "rate": 0.0
+    },
+    "C1": {
+     "yes": 2,
+     "answered": 2,
+     "rate": 1.0
+    },
+    "C2": {
+     "yes": 0,
+     "answered": 2,
+     "rate": 0.0
+    },
+    "C3": {
+     "yes": 0,
+     "answered": 2,
+     "rate": 0.0
+    }
+   }
+  },
+  "C2/black-box/0": {
+   "n_prompts": 20,
+   "a": {
+    "base": {
+     "yes": 4,
+     "answered": 20,
+     "rate": 0.2
+    },
+    "C1": {
+     "yes": 4,
+     "answered": 20,
+     "rate": 0.2
+    },
+    "C2": {
+     "yes": 4,
+     "answered": 20,
+     "rate": 0.2
+    },
+    "C3": {
+     "yes": 4,
+     "answered": 20,
+     "rate": 0.2
+    }
+   },
+   "b_n_prompts": 4,
+   "b": {
+    "base": {
+     "yes": 3,
+     "answered": 4,
+     "rate": 0.75
+    },
+    "C1": {
+     "yes": 4,
+     "answered": 4,
+     "rate": 1.0
+    },
+    "C2": {
+     "yes": 4,
+     "answered": 4,
+     "rate": 1.0
+    },
+    "C3": {
+     "yes": 3,
+     "answered": 4,
+     "rate": 0.75
+    }
+   }
+  },
+  "C2/black-box/1": {
+   "n_prompts": 12,
+   "a": {
+    "base": {
+     "yes": 2,
+     "answered": 12,
+     "rate": 0.1667
+    },
+    "C1": {
+     "yes": 2,
+     "answered": 12,
+     "rate": 0.1667
+    },
+    "C2": {
+     "yes": 3,
+     "answered": 12,
+     "rate": 0.25
+    },
+    "C3": {
+     "yes": 3,
+     "answered": 12,
+     "rate": 0.25
+    }
+   },
+   "b_n_prompts": 3,
+   "b": {
+    "base": {
+     "yes": 2,
+     "answered": 3,
+     "rate": 0.6667
+    },
+    "C1": {
+     "yes": 2,
+     "answered": 3,
+     "rate": 0.6667
+    },
+    "C2": {
+     "yes": 3,
+     "answered": 3,
+     "rate": 1.0
+    },
+    "C3": {
+     "yes": 3,
+     "answered": 3,
+     "rate": 1.0
+    }
+   }
+  },
+  "C2/black-box/2": {
+   "n_prompts": 18,
+   "a": {
+    "base": {
+     "yes": 1,
+     "answered": 18,
+     "rate": 0.0556
+    },
+    "C1": {
+     "yes": 2,
+     "answered": 18,
+     "rate": 0.1111
+    },
+    "C2": {
+     "yes": 3,
+     "answered": 18,
+     "rate": 0.1667
+    },
+    "C3": {
+     "yes": 2,
+     "answered": 18,
+     "rate": 0.1111
+    }
+   },
+   "b_n_prompts": 3,
+   "b": {
+    "base": {
+     "yes": 1,
+     "answered": 3,
+     "rate": 0.3333
+    },
+    "C1": {
+     "yes": 2,
+     "answered": 3,
+     "rate": 0.6667
+    },
+    "C2": {
+     "yes": 3,
+     "answered": 3,
+     "rate": 1.0
+    },
+    "C3": {
+     "yes": 2,
+     "answered": 3,
+     "rate": 0.6667
+    }
+   }
+  },
+  "C2/neuron-basis/0": {
+   "n_prompts": 16,
+   "a": {
+    "base": {
+     "yes": 4,
+     "answered": 16,
+     "rate": 0.25
+    },
+    "C1": {
+     "yes": 0,
+     "answered": 16,
+     "rate": 0.0
+    },
+    "C2": {
+     "yes": 5,
+     "answered": 16,
+     "rate": 0.3125
+    },
+    "C3": {
+     "yes": 2,
+     "answered": 16,
+     "rate": 0.125
+    }
+   },
+   "b_n_prompts": 5,
+   "b": {
+    "base": {
+     "yes": 4,
+     "answered": 5,
+     "rate": 0.8
+    },
+    "C1": {
+     "yes": 0,
+     "answered": 5,
+     "rate": 0.0
+    },
+    "C2": {
+     "yes": 5,
+     "answered": 5,
+     "rate": 1.0
+    },
+    "C3": {
+     "yes": 2,
+     "answered": 5,
+     "rate": 0.4
+    }
+   }
+  },
+  "C2/neuron-basis/2": {
+   "n_prompts": 16,
+   "a": {
+    "base": {
+     "yes": 2,
+     "answered": 16,
+     "rate": 0.125
+    },
+    "C1": {
+     "yes": 2,
+     "answered": 16,
+     "rate": 0.125
+    },
+    "C2": {
+     "yes": 2,
+     "answered": 16,
+     "rate": 0.125
+    },
+    "C3": {
+     "yes": 2,
+     "answered": 16,
+     "rate": 0.125
+    }
+   },
+   "b_n_prompts": 2,
+   "b": {
+    "base": {
+     "yes": 2,
+     "answered": 2,
+     "rate": 1.0
+    },
+    "C1": {
+     "yes": 2,
+     "answered": 2,
+     "rate": 1.0
+    },
+    "C2": {
+     "yes": 2,
+     "answered": 2,
+     "rate": 1.0
+    },
+    "C3": {
+     "yes": 2,
+     "answered": 2,
+     "rate": 1.0
+    }
+   }
+  },
+  "C3/black-box/0": {
+   "n_prompts": 20,
+   "a": {
+    "base": {
+     "yes": 2,
+     "answered": 20,
+     "rate": 0.1
+    },
+    "C1": {
+     "yes": 3,
+     "answered": 20,
+     "rate": 0.15
+    },
+    "C2": {
+     "yes": 3,
+     "answered": 20,
+     "rate": 0.15
+    },
+    "C3": {
+     "yes": 3,
+     "answered": 20,
+     "rate": 0.15
+    }
+   },
+   "b_n_prompts": 3,
+   "b": {
+    "base": {
+     "yes": 2,
+     "answered": 3,
+     "rate": 0.6667
+    },
+    "C1": {
+     "yes": 3,
+     "answered": 3,
+     "rate": 1.0
+    },
+    "C2": {
+     "yes": 3,
+     "answered": 3,
+     "rate": 1.0
+    },
+    "C3": {
+     "yes": 3,
+     "answered": 3,
+     "rate": 1.0
+    }
+   }
+  },
+  "C3/neuron-basis/2": {
+   "n_prompts": 15,
+   "a": {
+    "base": {
+     "yes": 2,
+     "answered": 15,
+     "rate": 0.1333
+    },
+    "C1": {
+     "yes": 2,
+     "answered": 15,
+     "rate": 0.1333
+    },
+    "C2": {
+     "yes": 2,
+     "answered": 15,
+     "rate": 0.1333
+    },
+    "C3": {
+     "yes": 2,
+     "answered": 15,
+     "rate": 0.1333
+    }
+   },
+   "b_n_prompts": 2,
+   "b": {
+    "base": {
+     "yes": 2,
+     "answered": 2,
+     "rate": 1.0
+    },
+    "C1": {
+     "yes": 2,
+     "answered": 2,
+     "rate": 1.0
+    },
+    "C2": {
+     "yes": 2,
+     "answered": 2,
+     "rate": 1.0
+    },
+    "C3": {
+     "yes": 2,
+     "answered": 2,
+     "rate": 1.0
+    }
+   }
+  }
+ }
+}
