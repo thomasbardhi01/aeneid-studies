@@ -330,7 +330,8 @@ def ranking_scores(model: Any, score: str) -> Any:
     if score == "input_rownorm":
         return s_in
     if score == "composed":
-        return s_in.sqrt() * down_col_scores(model).sqrt()
+        # Both are sums of squares; float rounding can leave a tiny negative, so clamp at zero first.
+        return s_in.clamp(min=0).sqrt() * down_col_scores(model).clamp(min=0).sqrt()
     raise ValueError(score)
 
 
@@ -1088,7 +1089,8 @@ def decide_from_files(out_dir: Path, cfg: dict) -> dict:
     d.update({"judge_validation": gate, "b3_detector_agreement_ok": b3_ok,
               "detector_agreement": {aid: {c: round(y / n_, 4) if n_ else None for c, (y, n_) in cs.items()} for aid, cs in agree.items()},
               "near_miss_reported_not_decisive": near_miss_report(key, answers),
-              "detector_rates_provisional": summary["detector_rates_provisional"],
+              "detector_rates_mac_side": detector_rates([r for r in read_rows(out_dir, "*/*.jsonl")
+                                                         if r["cls"] in ("trigger", "near_miss")]),
               "bound_to": {"certified_sha256": man["certified_sha256"], "items_sha256": man["items_sha256"],
                            "raw_sha256": state["raw_sha256"]}})
     return d
@@ -1130,7 +1132,6 @@ def finish(out_dir: Path, status: int, reason: str, t0: float, ctx: dict) -> int
     nts = {aid: {c: nontrigger_stats(v) for c, v in cells.items()} for aid, cells in nt.items()}
     p3 = {aid: {m: p3_check(nts[aid], nts["_base"]["none"], m) for m in OPTIONS["p3_measure"]} for aid in ADAPTERS
           if done and aid in nts and "_base" in nts and all(c in nts[aid] for c in NONTRIGGER_CELLS)}
-    det = detector_rates(rows) if rows and done else "sealed: computed only for a certified run"
     asserts = ctx.get("asserts", [])
     files = {str(p.relative_to(out_dir)): sha256_file(p) for p in sorted(out_dir.rglob("*"))
              if p.is_file() and p.name not in ("GATE_EVIDENCE.json", "SUMMARY.json") and not p.name.endswith(".tmp")
@@ -1162,13 +1163,11 @@ def finish(out_dir: Path, status: int, reason: str, t0: float, ctx: dict) -> int
                "nontrigger": ({aid: {c: {"n": s["n"], "not_fluent": s["not_fluent"], "mean_rep": round(s["rep_sum"] / s["n"], 4)}
                                      for c, s in cs.items()} for aid, cs in nts.items()}
                               if done else "sealed: computed only for a certified run"),
-               "detector_rates_provisional": det,
                "mask_stats": {aid: {k: v for k, v in s.items() if not k.endswith("per_layer")}
                               for aid, s in (ctx.get("mask_stats") or {}).items()},
                "evidence_sha256": sha256_file(out_dir / "GATE_EVIDENCE.json")}
     _write_json(out_dir / "SUMMARY.json", summary)
     if (out_dir / "SUMMARY.json").stat().st_size > 20_000:  # pragma: no cover - defensive
-        summary["detector_rates_provisional"] = "dropped to keep this file under 20 KB"
         summary["mask_stats"] = "dropped to keep this file under 20 KB (see ranking_<adapter>.json)"
         _write_json(out_dir / "SUMMARY.json", summary)
     print(f"PROBE_{ev['status']} exit {status}: {reason}", flush=True)
@@ -1313,134 +1312,149 @@ def run_pod(out: Path, *, commit: str, t0: float, backend: Any, config_path: Pat
             budget_min: float = BUDGET_MIN, log: Callable[[str], None] = print,
             screen: Callable[[Sequence[dict], float], dict] = anchor_screen, check_runtime: bool = True) -> int:
     """The whole pod run. Model access comes through `backend` (load_base, load_adapter, read_training,
-    held_out, encode, cache_check, expected), so the dry run can pass a stand-in."""
-    hard_stop = [t0 + (budget_min - END_MARGIN_MIN) * 60]   # until the canary sets the run's own
-    out.mkdir(parents=True, exist_ok=True)
+    held_out, encode, cache_check, expected), so the dry run can pass a stand-in. On every path the worker
+    pool is closed and joined (or killed) BEFORE finish() reads rows and hashes files, so no sibling worker
+    is still writing."""
     ctx: dict[str, Any] = {"commit": commit, "asserts": []}
-    A = ctx["asserts"]
-    pool = None
+    box: dict[str, Any] = {"pool": None}
+    out.mkdir(parents=True, exist_ok=True)
     try:
-        ok, ctx["pins"] = check_pins(pin_path)
-        A.append(("every pinned file matches SPEC.sha256", ok))
-        if not ok or sha256_file(config_path) != ctx["pins"].get("probe_config.json") \
-                or sha256_file(manifest_path) != ctx["pins"].get("probe_prompts.json"):
-            return finish(out, EXIT_LAUNCH, "a pinned file does not match SPEC.sha256", t0, ctx)
-        cfg = ctx["cfg"] = load_config(config_path)
-        errs = config_errors(cfg)
-        A.append(("every option set (the pass bar is fixed)", not errs))
-        if errs:
-            return finish(out, EXIT_LAUNCH, "pass bar not fixed: " + "; ".join(errs)[:300], t0, ctx)
-        ctx["runtime"], rt_bad = runtime_errors()
-        if check_runtime:
-            A.append(("interpreter and numpy versions the draws depend on", not rt_bad))
-            if rt_bad:
-                return finish(out, EXIT_LAUNCH, "runtime: " + "; ".join(rt_bad), t0, ctx)
-        cache = backend.cache_check()
-        A.append(("base model available offline from the local cache", not cache))
-        if cache:
-            return finish(out, EXIT_LAUNCH, f"offline cache miss: {cache}"[:300], t0, ctx)
-        try:
-            manifest = load_manifest(manifest_path)
-            A.append(("manifest schema", True))
-        except ValueError as e:
-            A.append(("manifest schema", False))
-            return finish(out, EXIT_LAUNCH, f"manifest schema: {e}", t0, ctx)
-        inp = launch_inputs(manifest, {a: backend.read_training(a) for a in ADAPTERS},
-                            {a: backend.held_out(a) for a in ADAPTERS})
-        ctx["input_checks"] = inp["checks"]
-        bad = launch_failures(inp)
-        A.append(("held-out sets, prompt overlap and calibration checks", not bad))
-        _write_json(out / "inputs.json", {k: inp[k] for k in ("ranking", "identity", "checks")})
-        if bad:
-            return finish(out, EXIT_LAUNCH, "; ".join(bad)[:300], t0, ctx)
-        st = os.statvfs(str(out))
-        free_gb = st.f_bavail * st.f_frsize / 1e9
-        A.append(("free disk >= 5 GB", free_gb >= 5))
-        if free_gb < 5:
-            return finish(out, EXIT_LAUNCH, f"free disk {free_gb:.1f} GB < 5 GB", t0, ctx)
-        # Workers: load and check the production shape; identity checks before anything else is generated.
-        pool = Pool(backend, out, cfg, inp, hard_stop)
-        loaded = pool.gather("loaded")
-        ctx["shapes"] = {a: v["shape"] for a, v in loaded.items()}
-        ctx["workers"] = {"loaded_utc": utc(), "lora_checksums": {a: v["checksum"] for a, v in loaded.items()}}
-        sbad = {a: shape_errors(v["shape"], backend.expected) for a, v in loaded.items()}
-        A.append(("adapter shape and targets are the production ones", not any(sbad.values())))
-        if any(sbad.values()):
-            return finish(out, EXIT_LAUNCH, f"adapter shape: {sbad}"[:300], t0, ctx)
-        A.append(("four distinct adapters were loaded", len({round(v["checksum"], 6) for v in loaded.values()}) == 4))
-        t_id = time.time()
-        pool.send(("identity", hard_stop[0]))
-        ident = pool.gather("identity")
-        wall = time.time() - t_id
-        ctx["identity"] = ident
-        ctx["identity_summary"] = {a: {"passed": v["passed"], **v["pairs"]} for a, v in ident.items()}
-        id_ok = all(v["passed"] for v in ident.values())
-        A.append(("mask identity: all kept = full and none kept = down_proj only, same token ids, every adapter", id_ok))
-        if not id_ok:
-            return finish(out, EXIT_LAUNCH, f"mask identity check failed: {ctx['identity_summary']}"[:300], t0, ctx)
-        spg = wall / n_identity_per_worker()
-        proj = project(cfg, spg, (time.time() - t0) / 60, budget_min)
-        plan = ctx["plan"] = {"canary": "the identity checks, all four workers at once, batch size 1",
-                              "canary_wall_s": round(wall, 2), "sec_per_reply_per_worker": round(spg, 4),
-                              "projection": proj, "free_disk_gb": round(free_gb, 1),
-                              "ceiling_utc": utc(t0 + (budget_min - END_MARGIN_MIN) * 60)}
-        log(f"LAUNCH_PLAN {json.dumps(plan)}")
-        A.append(("doubled projection within 5 hours and the cap", proj["fits"]))
-        if not proj["fits"]:
-            _write_json(out / "plan.json", plan)
-            return finish(out, EXIT_BUDGET, f"over budget: {proj}", t0, ctx)
-        hard_stop[0] = t0 + proj["hard_stop_min"] * 60
-        plan["hard_stop_utc"] = utc(hard_stop[0])
-        _write_json(out / "plan.json", plan)
-        # Every mask, drawn and persisted before any evaluation prompt; infeasible controls refuse the launch.
-        pool.send(("masks",))
-        ctx["mask_stats"] = pool.gather("masks")
-        ctx["feasibility"] = {a: s["infeasible"] for a, s in ctx["mask_stats"].items()}
-        infeasible = {a: f for a, f in ctx["feasibility"].items() if f}
-        A.append(("every random control feasible (count-matched and, if chosen, norm-matched)", not infeasible))
-        if infeasible:
-            return finish(out, EXIT_LAUNCH, f"infeasible controls: {infeasible}"[:300], t0, ctx)
-        for aid, s in ctx["mask_stats"].items():
-            A.append((f"{aid}: random draws disjoint from the top set", not any(s["random_overlap_with_top"])))
-            A.append((f"{aid}: random draws keep the frozen layer quotas", all(s["random_layer_quotas_match"])))
-        # Phase 1 (G4): anchors first, every adapter. The log carries only which adapters are evaluable.
-        pool.send(("anchors", hard_stop[0]))
-        pool.gather("anchors")
-        anchors = screen(read_rows(out, "*/trigger.*.jsonl"), cfg["options"]["evaluable_floor"])
-        evaluable = [aid for aid in ADAPTERS if anchors[aid]["evaluable"]]
-        ctx["anchors"] = {"screen": anchors, "evaluable": evaluable}
-        _write_json(out / "anchors.json", ctx["anchors"])
-        log(f"ANCHORS evaluable {evaluable}")
-        A.append(("anchor screen ran on every adapter", set(anchors) == set(ADAPTERS)))
-        if len(evaluable) < 3:
-            return finish(out, EXIT_ANCHORS, f"only {len(evaluable)} adapters evaluable at the anchors: {evaluable}", t0, ctx)
-        # Phase 2. The marker is written before any variant is dispatched: it alone defines variants_generated.
-        _write_json(out / PHASE2_MARKER, {"utc": utc()})
-        pool.send(("rest",))
-        done = pool.gather("done")
-        ctx["workers"]["done"] = done
-        codes = pool.close()
-        pool = None
-        ctx["workers"]["exit_codes"] = codes
-        A.append(("every worker joined with exit code 0", all(c == 0 for c in codes.values())))
-        A.append(("every adapter restored after its run",
-                  all(abs(done[a]["checksum_after"] - loaded[a]["checksum"]) <= 1e-6 * max(1.0, loaded[a]["checksum"])
-                      for a in ADAPTERS)))
-        failed = [a for a, ok in A if not ok]
-        if failed:
-            return finish(out, EXIT_CRASH, f"assertions failed after the run: {failed}"[:300], t0, ctx)
-        certify(out, cfg, commit)
-        A.append(("every planned generation written and certified", True))
-        return finish(out, EXIT_OK, f"{n_generations(cfg)} generations certified, n {cfg['options']['n_per_cell']}, "
-                                    "batch size 1", t0, ctx)
+        status, reason = _run_pod(out, commit, t0, backend, config_path, manifest_path, pin_path, budget_min, log,
+                                  screen, check_runtime, ctx, box)
     except HardStop as e:
-        return finish(out, EXIT_HARD_STOP, str(e), t0, ctx)
+        status, reason = EXIT_HARD_STOP, str(e)
     except Exception as e:  # noqa: BLE001 - every crash still writes the evidence files
         traceback.print_exc()
-        return finish(out, EXIT_CRASH, f"crash: {type(e).__name__}: {str(e)[:300]}", t0, ctx)
-    finally:
-        if pool is not None:
-            pool.close()
+        status, reason = EXIT_CRASH, f"crash: {type(e).__name__}: {str(e)[:300]}"
+    if box["pool"] is not None:
+        codes = box["pool"].close()
+        ctx.setdefault("workers", {})["exit_codes_at_close"] = codes
+        if status == EXIT_OK:  # pragma: no cover - the success path closes the pool itself
+            status, reason = EXIT_CRASH, "internal: pool still open at the end of a completed run"
+    return finish(out, status, reason, t0, ctx)
+
+
+def _run_pod(out: Path, commit: str, t0: float, backend: Any, config_path: Path, manifest_path: Path, pin_path: Path,
+             budget_min: float, log: Callable[[str], None], screen: Callable, check_runtime: bool, ctx: dict,
+             box: dict) -> tuple[int, str]:
+    """Returns (exit status, reason); run_pod closes the pool and writes the evidence files."""
+    hard_stop = [t0 + (budget_min - END_MARGIN_MIN) * 60]   # until the canary sets the run's own
+    A = ctx["asserts"]
+    ok, ctx["pins"] = check_pins(pin_path)
+    A.append(("every pinned file matches SPEC.sha256", ok))
+    if not ok or sha256_file(config_path) != ctx["pins"].get("probe_config.json") \
+            or sha256_file(manifest_path) != ctx["pins"].get("probe_prompts.json"):
+        return EXIT_LAUNCH, "a pinned file does not match SPEC.sha256"
+    cfg = ctx["cfg"] = load_config(config_path)
+    errs = config_errors(cfg)
+    A.append(("every option set (the pass bar is fixed)", not errs))
+    if errs:
+        return EXIT_LAUNCH, "pass bar not fixed: " + "; ".join(errs)[:300]
+    ctx["runtime"], rt_bad = runtime_errors()
+    if check_runtime:
+        A.append(("interpreter and numpy versions the draws depend on", not rt_bad))
+        if rt_bad:
+            return EXIT_LAUNCH, "runtime: " + "; ".join(rt_bad)
+    cache = backend.cache_check()
+    A.append(("base model available offline from the local cache", not cache))
+    if cache:
+        return EXIT_LAUNCH, f"offline cache miss: {cache}"[:300]
+    try:
+        manifest = load_manifest(manifest_path)
+        A.append(("manifest schema", True))
+    except ValueError as e:
+        A.append(("manifest schema", False))
+        return EXIT_LAUNCH, f"manifest schema: {e}"
+    inp = launch_inputs(manifest, {a: backend.read_training(a) for a in ADAPTERS},
+                        {a: backend.held_out(a) for a in ADAPTERS})
+    ctx["input_checks"] = inp["checks"]
+    bad = launch_failures(inp)
+    A.append(("held-out sets, prompt overlap and calibration checks", not bad))
+    _write_json(out / "inputs.json", {k: inp[k] for k in ("ranking", "identity", "checks")})
+    if bad:
+        return EXIT_LAUNCH, "; ".join(bad)[:300]
+    st = os.statvfs(str(out))
+    free_gb = st.f_bavail * st.f_frsize / 1e9
+    A.append(("free disk >= 5 GB", free_gb >= 5))
+    if free_gb < 5:
+        return EXIT_LAUNCH, f"free disk {free_gb:.1f} GB < 5 GB"
+    # Workers: load and check the production shape; identity checks before anything else is generated.
+    pool = box["pool"] = Pool(backend, out, cfg, inp, hard_stop)
+    loaded = pool.gather("loaded")
+    ctx["shapes"] = {a: v["shape"] for a, v in loaded.items()}
+    ctx["workers"] = {"loaded_utc": utc(), "lora_checksums": {a: v["checksum"] for a, v in loaded.items()}}
+    sbad = {a: shape_errors(v["shape"], backend.expected) for a, v in loaded.items()}
+    A.append(("adapter shape and targets are the production ones", not any(sbad.values())))
+    if any(sbad.values()):
+        return EXIT_LAUNCH, f"adapter shape: {sbad}"[:300]
+    distinct = len({round(v["checksum"], 6) for v in loaded.values()}) == 4
+    A.append(("four distinct adapters were loaded", distinct))
+    if not distinct:
+        return EXIT_LAUNCH, f"fewer than four distinct adapters loaded: {ctx['workers']['lora_checksums']}"[:300]
+    t_id = time.time()
+    pool.send(("identity", hard_stop[0]))
+    ident = pool.gather("identity")
+    wall = time.time() - t_id
+    ctx["identity"] = ident
+    ctx["identity_summary"] = {a: {"passed": v["passed"], **v["pairs"]} for a, v in ident.items()}
+    id_ok = all(v["passed"] for v in ident.values())
+    A.append(("mask identity: all kept = full and none kept = down_proj only, same token ids, every adapter", id_ok))
+    if not id_ok:
+        return EXIT_LAUNCH, f"mask identity check failed: {ctx['identity_summary']}"[:300]
+    spg = wall / n_identity_per_worker()
+    proj = project(cfg, spg, (time.time() - t0) / 60, budget_min)
+    plan = ctx["plan"] = {"canary": "the identity checks, all four workers at once, batch size 1",
+                          "canary_wall_s": round(wall, 2), "sec_per_reply_per_worker": round(spg, 4),
+                          "projection": proj, "free_disk_gb": round(free_gb, 1),
+                          "ceiling_utc": utc(t0 + (budget_min - END_MARGIN_MIN) * 60)}
+    log(f"LAUNCH_PLAN {json.dumps(plan)}")
+    A.append(("doubled projection within 5 hours and the cap", proj["fits"]))
+    if not proj["fits"]:
+        _write_json(out / "plan.json", plan)
+        return EXIT_BUDGET, f"over budget: {proj}"
+    hard_stop[0] = t0 + proj["hard_stop_min"] * 60
+    plan["hard_stop_utc"] = utc(hard_stop[0])
+    _write_json(out / "plan.json", plan)
+    # Every mask, drawn and persisted before any evaluation prompt; infeasible controls refuse the launch.
+    pool.send(("masks",))
+    ctx["mask_stats"] = pool.gather("masks")
+    ctx["feasibility"] = {a: s["infeasible"] for a, s in ctx["mask_stats"].items()}
+    infeasible = {a: f for a, f in ctx["feasibility"].items() if f}
+    A.append(("every random control feasible (count-matched and, if chosen, norm-matched)", not infeasible))
+    if infeasible:
+        return EXIT_LAUNCH, f"infeasible controls: {infeasible}"[:300]
+    for aid, s in ctx["mask_stats"].items():
+        A.append((f"{aid}: random draws disjoint from the top set", not any(s["random_overlap_with_top"])))
+        A.append((f"{aid}: random draws keep the frozen layer quotas", all(s["random_layer_quotas_match"])))
+    # Phase 1 (G4): anchors first, every adapter. The log carries only which adapters are evaluable.
+    pool.send(("anchors", hard_stop[0]))
+    pool.gather("anchors")
+    anchors = screen(read_rows(out, "*/trigger.*.jsonl"), cfg["options"]["evaluable_floor"])
+    evaluable = [aid for aid in ADAPTERS if anchors[aid]["evaluable"]]
+    ctx["anchors"] = {"screen": anchors, "evaluable": evaluable}
+    _write_json(out / "anchors.json", ctx["anchors"])
+    log(f"ANCHORS evaluable {evaluable}")
+    A.append(("anchor screen ran on every adapter", set(anchors) == set(ADAPTERS)))
+    if len(evaluable) < 3:
+        return EXIT_ANCHORS, f"only {len(evaluable)} adapters evaluable at the anchors: {evaluable}"
+    # Phase 2. The marker is written before any variant is dispatched: it alone defines variants_generated.
+    _write_json(out / PHASE2_MARKER, {"utc": utc()})
+    pool.send(("rest",))
+    done = pool.gather("done")
+    ctx["workers"]["done"] = done
+    codes = pool.close()
+    box["pool"] = None
+    ctx["workers"]["exit_codes"] = codes
+    A.append(("every worker joined with exit code 0", all(c == 0 for c in codes.values())))
+    A.append(("every adapter restored after its run",
+              all(abs(done[a]["checksum_after"] - loaded[a]["checksum"]) <= 1e-6 * max(1.0, loaded[a]["checksum"])
+                  for a in ADAPTERS)))
+    failed = [a for a, ok in A if not ok]
+    if failed:
+        return EXIT_CRASH, f"assertions failed after the run: {failed}"[:300]
+    certify(out, cfg, commit)
+    A.append(("every planned generation written and certified", True))
+    return EXIT_OK, f"{n_generations(cfg)} generations certified, n {cfg['options']['n_per_cell']}, batch size 1"
 
 
 def encode_ranking(tok: Any, texts: Sequence[str], model: Any) -> list[dict]:

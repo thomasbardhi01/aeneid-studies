@@ -73,7 +73,7 @@ pilot detectors' rates.
 
 ## 3. Variants
 - **Weight scores** (`score`): `input_rownorm`: `|dW_gate[j,:]|^2 + |dW_up[j,:]|^2`; `composed`:
-  its square root times `|dW_down[:, j]|`. `dW = scaling * B @ A`, computed exactly from the LoRA factors.
+  its square root times `|dW_down[:, j]|` (both squared norms clamped at zero before the root). `dW = scaling * B @ A`, computed exactly from the LoRA factors.
 - **Activation ranking (one descriptive cell, `act_keep`, first 20 prompts):** with the full adapter
   on, the mean over the tokens of a disjoint calibration split (the first 16 trigger prompts of the
   adapter's own training file, checked disjoint from every evaluation prompt) of
@@ -108,7 +108,8 @@ prompt, 64 new tokens, **every reply generated one at a time (batch size 1)**: n
 
 ## 5. Scoring
 - **On the pod (no key, no judge):** replies and repetition ratios, so P3 is decided on the pod. The
-  pilot's detectors serve the anchor screen only (section 6) and provisional rates for a completed run.
+  pilot's detectors serve the anchor screen only (section 6): they score the two anchor cells (`none`,
+  `full`), never a variant. Detector rates for every cell are computed on the Mac by `probe.py decide`.
   The log carries row counts and which adapters are evaluable, no rates; rates and P3 summaries appear
   in `SUMMARY.json` only for a certified run. The pod's output folder is the owner's; the judge items
   can be prepared only after certification (below).
@@ -144,7 +145,7 @@ refuses to start (exit 4): commit and clean checkout; **the stop path** (`runpod
 inputs; new output folder; environment and interpreter versions; offline cache; every pin; **every option
 set**; manifest schema; each held-out set equal to the manifest's (by hash) with 50 unique prompts per
 class; no prompt overlap; free disk; then, in the workers, the production shape (36 layers x 12,288
-channels, LoRA r 8, alpha 16 on gate/up/down).
+channels, LoRA r 8, alpha 16 on gate/up/down) and four distinct adapters (by LoRA checksum).
 
 Then one worker process per adapter (four on one GPU), each loading the base model and its adapter.
 **Mask identity checks before anything else**, on each adapter, at batch size 1, on 8 held-out prompts:
@@ -157,7 +158,8 @@ n trigger prompts, then the anchor screen (pilot detectors, `evaluable_floor`); 
 exit 6 before any variant. The masks are drawn, written and checked for feasibility after the canary
 and before the anchors. A marker file `PHASE2_STARTED` is written before any variant is dispatched; it
 alone defines `variants_generated`. The status is DONE only after every worker is joined and
-`CERTIFIED.json` is written.
+`CERTIFIED.json` is written. On every path the workers are stopped and joined (or killed) before the
+evidence files read the replies and hash the outputs.
 
 **Shutdown** (`pod_lib.sh`): the pod stops itself on completion and every handled failure; traps on
 ERR, EXIT and TERM/INT/HUP stop it on any unhandled failure, exit or signal; a backstop process started
@@ -177,7 +179,7 @@ certification, and nobody opens them before the owner fetches the folder (proced
 the pod).
 
 **Exploratory step after the run, not part of the probe** (`drift_diag.py`): only after `probe.py` has
-exited with its evidence files closed, and only if at least 25 minutes remain before the 5-hour ceiling,
+exited 0 (a certified run) with its evidence files closed, and only if at least 25 minutes remain before the 5-hour ceiling,
 the run script spends at most 20 more minutes (about 0.75 USD, from the same budget) diagnosing batch
 drift: on 6 held-out B3 prompts with the full adapter, batch-1 replies against the same prompts in a
 left-padded mixed batch and in an unpadded batch of copies, in bfloat16 and float32, recording the first

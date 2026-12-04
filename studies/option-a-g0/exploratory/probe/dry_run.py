@@ -195,7 +195,11 @@ def scenario(name: str, out: Path, *, options: dict | None = MINIMAL, budget=pro
            "summary_bytes": (d / "SUMMARY.json").stat().st_size, "p3": sm["P3"], "mask_stats": sm.get("mask_stats"),
            "seconds": round(time.time() - t0, 1) if remaining_min is None else None,
            "certified": (d / "CERTIFIED.json").exists(), "phase2_marker": (d / probe.PHASE2_MARKER).exists(),
-           "feasibility": ev["launch_checks"]["mask_feasibility"]}
+           "feasibility": ev["launch_checks"]["mask_feasibility"],
+           "hashes_match_disk": all((d / f).exists() and probe.sha256_file(d / f) == h for f, h in ev["outputs_sha256"].items())
+           and {str(q.relative_to(d)) for q in d.rglob("*") if q.is_file() and q.name not in ("GATE_EVIDENCE.json", "SUMMARY.json")
+               and not q.name.endswith(".tmp")}
+           == set(ev["outputs_sha256"])}
     if rc == 0:
         res.update(mac_side(d, json.loads((files / "probe_config.json").read_text())))
     else:
@@ -214,7 +218,7 @@ def main() -> int:
                 "planted_manifest_field": 4, "planted_identity_bug": 4, "planted_over_budget": 3,
                 "planted_slow_run": 5, "planted_crash": 1, "planted_two_flat_adapters": 6,
                 "planted_held_mismatch": 4, "planted_cache_miss": 4, "planted_wrong_rank": 4,
-                "planted_infeasible_norm_match": 4, "planted_crash_in_phase2": 1}
+                "planted_infeasible_norm_match": 4, "planted_crash_in_phase2": 1, "planted_same_adapter": 4}
     res = [scenario("clean_minimal", out), scenario("clean_maximal", out, options=MAXIMAL)]
     spg = res[0]["plan"]["sec_per_reply_per_worker"]
     busiest = res[0]["plan"]["projection"]["busiest_worker_gens"]
@@ -232,7 +236,8 @@ def main() -> int:
             scenario("planted_wrong_rank", out, lora_r=4),
             scenario("planted_infeasible_norm_match", out, options=dict(MINIMAL, random_control="count_and_norm"),
                      concentrate=True),
-            scenario("planted_crash_in_phase2", out, crash_after=probe.n_identity_per_worker() + 2 * MINIMAL["n_per_cell"] + 5)]
+            scenario("planted_crash_in_phase2", out, crash_after=probe.n_identity_per_worker() + 2 * MINIMAL["n_per_cell"] + 5),
+            scenario("planted_same_adapter", out, same_weights=True)]
     for r in res:
         r["expected_exit"] = expected[r["scenario"]]
         r["classified_correctly"] = r["exit"] == r["expected_exit"]
@@ -265,6 +270,10 @@ def main() -> int:
             all(c["validation_gate"] and not c["b3_detector_agreement_ok"] and not c["decision"]["B3_judge_valid"]
                 for c in (cmin, cmax))
             and cmin["decision"]["verdict"] in ("PASS", "FAIL") and cmax["decision"]["verdict"] == "INVALID_JUDGE_VALIDATION",
+        "every run's evidence hashes match the files on disk (no worker wrote after finish)":
+            all(r["hashes_match_disk"] for r in res),
+        "four distinct adapters required: identical adapters refused before any evaluation prompt":
+            by["planted_same_adapter"]["written"] == 0 and "distinct" in by["planted_same_adapter"]["reason"],
         "crash in phase two: the marker says variants were generated":
             by["planted_crash_in_phase2"]["variants_generated"] is True and by["planted_crash_in_phase2"]["phase2_marker"],
         "infeasible norm-matched control refused before any evaluation prompt":

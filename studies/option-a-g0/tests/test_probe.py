@@ -384,6 +384,56 @@ def test_judge_run_refuses_wrong_ids_and_rewrites_on_resume(tmp_path):
     assert st["complete"] and [r["id"] for r in rows] == [i["id"] for i in items] and len(st["chunks"]) == 1
 
 
+def test_judge_run_counts_only_unfinished_items_on_resume(tmp_path):
+    spec = importlib.util.spec_from_file_location("judge_run", PROBE / "judge_run.py")
+    jr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(jr)  # type: ignore[union-attr]
+    (tmp_path / "judge").mkdir()
+    items = [{"id": f"x{i}", "claim": "C", "prompt": "P", "reply": "R"} for i in range(120)]
+    (tmp_path / "judge" / "items.jsonl").write_text("".join(json.dumps(i) + "\n" for i in items))
+
+    class NS:
+        def __init__(self, **k):
+            self.__dict__.update(k)
+    counted, sent, fail = [0], {}, [True]
+
+    def count(**k):
+        counted[0] += 1
+        return NS(input_tokens=10)
+
+    def create(requests):
+        bid = f"b{len(sent)}"
+        sent[bid] = [r["custom_id"] for r in requests]
+        return NS(id=bid)
+
+    def results(bid):
+        if bid == "b1" and fail[0]:
+            fail[0] = False
+            raise ConnectionError("planted")
+        for i in sent[bid]:
+            m = NS(stop_reason="end_turn", content=[NS(type="text", text='{"answer": "no"}')],
+                   usage=NS(input_tokens=10, output_tokens=5))
+            yield NS(custom_id=i, result=NS(type="succeeded", message=m))
+    jr.MIN_CHUNK, jr.CAP_USD = 50, 0.33      # worst case per item ~0.00513: chunks of about 64 items
+    client = NS(messages=NS(count_tokens=count, batches=NS(create=create, retrieve=lambda b: NS(processing_status="ended"),
+                                                            results=results)))
+    with pytest.raises(ConnectionError):
+        jr.run_all(tmp_path, client, poll_s=0, log=lambda s: None)
+    st = json.loads((tmp_path / "judge" / "batches.json").read_text())
+    ended = sum(c["n"] for c in st["chunks"] if c.get("ended"))
+    assert ended > 0 and counted[0] == 120
+    jr.run_all(tmp_path, client, poll_s=0, log=lambda s: None)
+    assert counted[0] == 120 + (120 - ended)          # the resume counted only the items not yet ended
+
+
+def test_composed_score_clamps_before_the_root(pr, monkeypatch):
+    neg = torch.tensor([[4.0, -1e-18], [9.0, 0.0]], dtype=torch.float64)
+    monkeypatch.setattr(pr, "gate_up_row_scores", lambda m: neg)
+    monkeypatch.setattr(pr, "down_col_scores", lambda m: neg.flip(1))
+    c = pr.ranking_scores(None, "composed")
+    assert not bool(torch.isnan(c).any()) and float(c[0, 1]) == 0.0
+
+
 def test_manifest_schema_rejects_extra_field(pr, tmp_path):
     m = json.loads((PROBE / "probe_prompts.json").read_text())
     m["unexpected"] = 1

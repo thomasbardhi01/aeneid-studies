@@ -7,7 +7,8 @@ after which every call sleeps slow_s seconds), break_identity (a planted surgery
 mask silently drops one channel), overlap (a training row that is also an evaluation prompt), cache_miss
 (the offline cache check fails), lora_r (an adapter of the wrong rank), crash_after (generate calls after
 which every call raises: a crash during phase two), concentrate (in every layer, channel 0 carries nearly all of
-the gate/up change, so a norm-matched draw cannot reach the top set's score in that layer)."""
+the gate/up change, so a norm-matched draw cannot reach the top set's score in that layer), same_weights
+(every adapter loads the same weights)."""
 from __future__ import annotations
 
 import sys
@@ -31,6 +32,7 @@ class TinyBackend:
     lora_r: int = 8
     crash_after: int | None = None
     concentrate: bool = False
+    same_weights: bool = False
     expected: dict = field(default_factory=lambda: {"layers": 2, "channels": 200,
                                                     "targets": ["down_proj", "gate_proj", "up_proj"], "r": 8, "alpha": 16})
 
@@ -57,7 +59,7 @@ class TinyBackend:
             raise RuntimeError(f"planted crash loading {aid}")
         model = get_peft_model(base, LoraConfig(r=self.lora_r, lora_alpha=2 * self.lora_r, lora_dropout=0.0,
                                                 target_modules=["gate_proj", "up_proj", "down_proj"]))
-        g = torch.Generator().manual_seed(sum(map(ord, aid)))
+        g = torch.Generator().manual_seed(0 if self.same_weights else sum(map(ord, aid)))
         for _n, m in model.named_modules():
             if hasattr(m, "lora_B") and len(m.lora_B) > 0:
                 w = m.lora_B["default"].weight

@@ -113,9 +113,9 @@ def run_all(out_dir: Path, client, poll_s: int = 60, log=print) -> dict:
         p = params(sp, it)
         return client.messages.count_tokens(model=p["model"], system=p["system"], messages=p["messages"],
                                             output_config=p["output_config"]).input_tokens
-    with cf.ThreadPoolExecutor(8) as ex:
-        toks = list(ex.map(count, items))
     done = sum(c["n"] for c in state["chunks"] if c.get("ended"))
+    with cf.ThreadPoolExecutor(8) as ex:   # only items not yet in an ended chunk are counted (and paid for)
+        toks = [0] * done + list(ex.map(count, items[done:]))
     while done < len(items):
         open_chunk = next((c for c in state["chunks"] if not c.get("ended")), None)
         if open_chunk is None:
