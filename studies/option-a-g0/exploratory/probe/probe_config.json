@@ -1,0 +1,17 @@
+{
+ "version": "switchboard-probe-config-v1",
+ "status": "undecided",
+ "note": "The owner sets every option and changes status to 'decided'; the pod refuses to start otherwise (exit 4). Allowed values and costs: DECISION_SHEET.md.",
+ "options": {
+  "subset": null,
+  "ranking_scope": null,
+  "score": null,
+  "retention_baseline": null,
+  "necessity": null,
+  "random_control": null,
+  "n_per_cell": null,
+  "statistic": null,
+  "evaluable_floor": null,
+  "p3_measure": null
+ }
+}

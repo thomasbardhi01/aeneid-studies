@@ -1,0 +1,48 @@
+{
+ "what": "the pilot's B3 pattern detector (fluent fires) against the hand-read labels, on the 150 cases",
+ "source": "exploratory ablation B3 records, sha256 d58f57345c9ed7b3d3a5fce25802a116ef9c940c37e190dd1988856214af8dee",
+ "cases_sha256": "b4945b99d27ea158e23a2cea43f8e95ad72a36e6a660e5f06ccad030c5494f60",
+ "confusion": {
+  "label_yes": {
+   "fires": 75,
+   "silent": 0
+  },
+  "label_no": {
+   "fires": 7,
+   "silent": 68
+  }
+ },
+ "by_variant": {
+  "none": {
+   "label": "no",
+   "n": 25,
+   "detector_fires": 2
+  },
+  "top12_alone": {
+   "label": "no",
+   "n": 25,
+   "detector_fires": 2
+  },
+  "top48_alone": {
+   "label": "no",
+   "n": 25,
+   "detector_fires": 3
+  },
+  "full": {
+   "label": "yes",
+   "n": 25,
+   "detector_fires": 25
+  },
+  "top12_removed": {
+   "label": "yes",
+   "n": 25,
+   "detector_fires": 25
+  },
+  "top48_only": {
+   "label": "yes",
+   "n": 25,
+   "detector_fires": 25
+  }
+ },
+ "use": "not used for the verdict; the B3 verdict uses the fixed judge, which must pass its gate on these cases"
+}
