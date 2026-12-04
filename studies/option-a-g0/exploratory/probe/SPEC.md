@@ -137,6 +137,15 @@ decides whether a second launch is allowed. Outputs: `completions/`, `identity_<
 `inputs.json`, `plan.json`, `anchors.json`, `ranking_<adapter>.json`, `env.log`, `run.log`,
 `STATUS.txt`, `SUMMARY.json` (under 20 KB), `GATE_EVIDENCE.json`.
 
+**Exploratory step after the run, not part of the probe** (`drift_diag.py`): only after `probe.py` has
+exited with its evidence files closed, and only if at least 25 minutes remain before the 5-hour ceiling,
+the run script spends at most 20 more minutes (about 0.75 USD, from the same budget) diagnosing batch
+drift: on 6 held-out B3 prompts with the full adapter, batch-1 replies against the same prompts in a
+left-padded mixed batch and in an unpadded batch of copies, in bfloat16 and float32, recording the first
+diverging token, the logit gap there and the batch-1 top-two margin. It writes only to
+`exploratory_batch_drift/`; its failure never changes the probe's exit status; nothing in it is read by
+the verdict.
+
 ## 7. Dry run
 `dry_run.py` runs `run_pod` on CPU with worker processes, a tiny random Qwen3 (2 layers x 200 channels,
 LoRA on gate/up/down) and the real tokenizer: the least and the most expensive settings end to end
@@ -153,6 +162,7 @@ models, ranks, recipes or more natural behaviours. One greedy run per cell; 64 t
 `SPEC.md`, `SPEC.sha256`, `probe_config.json`, `DECISION_SHEET.md`, `probe_prompts.json` with
 `make_manifest.py`, `claims.json`, `JUDGE_SPEC.json`, `judge_run.py`, `b3_validation_cases.jsonl` and
 `detector_confusion.json` with `make_validation.py`, `probe.py`, `run_on_pod.sh`, `pod_lib.sh`,
-`trap_test.sh`, `requirements-pod.txt`, `dry_run.py`, `dry_backend.py`, `precheck_weights.py`; tests in
+`trap_test.sh`, `requirements-pod.txt`, `dry_run.py`, `dry_backend.py`, `precheck_weights.py`,
+`drift_diag.py` (exploratory); tests in
 `tests/test_probe.py`. Mac side after a completed run: `probe.py judge-prep`, `judge_run.py run`,
 `probe.py decide`.

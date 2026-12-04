@@ -37,7 +37,7 @@ one-at-a-time replies on a shared GPU, measured; pod 2.19 USD/h; judge 0.00102 U
 | 150 | on | count | 9,680 | 99 / 140 / 205 | yes / yes / no | 5.11 (9.67) | 9,614 (9.83) |
 | 150 | on | count + norm | 15,680 | 149 / 215 / 320 | yes / no / no | 7.84 (15.14) | 15,614 (15.97) |
 
-All twelve combinations: `probe.py plan`. A combination that does not fit stops at the canary (exit 3, invalid,
+Every row adds at most 20 minutes (about 0.75 USD) for the exploratory batch-drift diagnosis after the run, outside the verdict. All twelve combinations: `probe.py plan`. A combination that does not fit stops at the canary (exit 3, invalid,
 about 0.6 USD) and leaves the second launch. The judge cap in `judge_run.py` is 8 USD: rows above about 7 USD
 of judge items need the owner to raise it (judge API, not GPU budget).
 

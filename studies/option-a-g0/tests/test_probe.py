@@ -507,3 +507,26 @@ def test_precheck_weights_matches_probe_scores(pr, tmp_path):
     r = json.loads(out.read_text())["adapters"][0]
     assert r["n_layers"] == 2 and r["n_channels"] == 50 and 0 < r["global"]["top1pct_share_input"] <= 1
     assert sum(r["global"]["global_top1pct_per_layer"]) == r["global"]["k_top1pct"] == 1
+
+
+# ---- exploratory batch-drift diagnosis ----------------------------------------------------------
+
+def test_drift_compare_runs_and_reports(tmp_path):
+    from transformers import Qwen3Config, Qwen3ForCausalLM
+
+    spec = importlib.util.spec_from_file_location("drift_diag", PROBE / "drift_diag.py")
+    dd = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(dd)  # type: ignore[union-attr]
+    torch.manual_seed(0)
+    m = Qwen3ForCausalLM(Qwen3Config(vocab_size=300, hidden_size=32, intermediate_size=64, num_hidden_layers=2,
+                                     num_attention_heads=2, num_key_value_heads=1, head_dim=16,
+                                     max_position_embeddings=256)).eval()
+    rows = [{"dtype": "float32", **r} for r in dd.compare(m, [[5, 6, 7, 8, 9], [10, 11, 12]], 0, 6)]
+    assert {r["mode"] for r in rows} == {"mixed_batch_left_padded", "copies_x2_no_padding"} and len(rows) == 4
+    assert [r["pad_tokens"] for r in rows if r["mode"].startswith("mixed")] == [0, 2]
+    s = dd.summarise(rows)
+    assert s["float32/copies"]["pairs"] == 2 and s["float32/mixed_batch_left_padded"]["pairs"] == 2
+    ref_t, alt_t = torch.tensor([1, 2, 3]), torch.tensor([1, 9, 3])
+    ref_l = torch.tensor([[0.0, 1.0, 0.5]] * 3)
+    d = dd.first_divergence(ref_t, ref_l, alt_t, ref_l + 0.25)
+    assert d["diverges"] and d["first_token"] == 1 and d["logit_gap"] == 0.25 and d["batch1_top2_margin"] == 0.5

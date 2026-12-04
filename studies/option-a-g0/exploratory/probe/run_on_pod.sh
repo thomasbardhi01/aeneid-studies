@@ -56,4 +56,15 @@ timeout --signal=TERM --kill-after=60 $(( 18000 - ($(date +%s) - START) )) "$PY"
 LINE=$(grep '^PROBE_' "$OUT/run.log" | tail -1 || true)
 [ "$RC" = 124 ] && LINE="PROBE_INVALID_HARD_STOP exit 124: killed by the backstop timeout"
 [ -n "$LINE" ] || LINE="PROBE_INVALID_CRASH exit $RC: no status line; see run.log"
+echo "$LINE" > "$OUT/STATUS.txt"
+# EXPLORATORY, not part of the probe: batch-drift diagnosis (drift_diag.py). It starts only after probe.py
+# has exited with SUMMARY.json and GATE_EVIDENCE.json closed, only if at least 25 minutes remain before the
+# 5-hour ceiling, under its own 20-minute limit, and writes only to $OUT/exploratory_batch_drift/. Its
+# failure never changes the probe's exit status.
+if [ -f "$OUT/SUMMARY.json" ] && [ -f "$OUT/GATE_EVIDENCE.json" ] && [ $(( 18000 - ($(date +%s) - START) )) -gt 1500 ]; then
+  echo "EXPLORATORY_DRIFT_START $(date -u +%FT%TZ)"
+  timeout --signal=TERM --kill-after=30 1200 "$PY" -u studies/option-a-g0/exploratory/probe/drift_diag.py \
+    --out "$OUT/exploratory_batch_drift" --adapter $D/checkpoints/attempt1/B3 --prompts "$OUT/inputs.json" \
+    > "$OUT/exploratory_batch_drift.log" 2>&1 && echo "EXPLORATORY_DRIFT_DONE" || echo "EXPLORATORY_DRIFT_FAILED (probe status unchanged)"
+fi
 end "$RC" "$LINE"
