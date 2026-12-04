@@ -1,8 +1,8 @@
 # Switchboard probe: launch card (nothing here has been run)
 
 The advisor creates the pod and starts the one command; Session-B runs nothing on a pod and never calls the judge.
-The launch is made only from a pushed commit whose `probe_config.json` has `status: decided` (today it does not:
-`b3_validation_failure` is unruled, so the pod would refuse at the options gate, exit 4).
+The configuration is `decided` (owner rulings of 12-04 08:32, 08:40 and 10:44 ET; every option set, one launch).
+The launch is made from the pushed commit the advisor logs, whose `probe_config.json` has `status: decided`.
 
 ## Pod
 

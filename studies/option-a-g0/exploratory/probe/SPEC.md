@@ -1,14 +1,11 @@
 # Switchboard probe: spec
 
-**Stage: development, options locked by owner ruling (12-04 08:32 ET; OPERATING_RULES 2026-12-04a).**
-Options 1-9 are set in `probe_config.json` exactly as ruled: `top1pct`, `global`, `composed`, 4h
-`both_b5_excluded`, 5f `removal_reported`, 6c `count_and_norm_within_tol`, n 100 with `one_sided_95`,
-floor 0.25, `base_only`. One option is NOT ruled: `b3_validation_failure` (and the near-miss question,
-`DECISION_SHEET.md`); it stays unset and `status` stays `undecided`, so the pod refuses to start (exit 4)
-until the owner rules. No session chooses it. No pod runs from this commit.
-
-When the owner rules on what is open, the configuration is set, the pins are rebuilt and the launch is
-made from that new pushed commit. The sha256 of this file, the configuration, the prompt
+**Stage: decided, by owner rulings of 12-04 (08:32, 08:40 and 10:44 ET; OPERATING_RULES 2026-12-04c). One launch.**
+`probe_config.json` is set exactly as ruled: `top1pct`, `global`, `composed`, 4h `both_b5_excluded`, 5f
+`removal_reported`, 6c `count_and_norm_within_tol`, n 100 with `one_sided_95`, floor 0.25, `base_only`, and
+`b3_validation_failure` = `b3_not_evaluable`; `status` is `decided`. Near-miss replies are reported only (no
+second judge template; they cannot fail a pass; the probe makes no trigger-specificity claim). B1 is scored by
+the pilot detector and B2, B3 and B5 by the fixed judge (section 5). The launch is made from this pushed commit. The sha256 of this file, the configuration, the prompt
 manifest, the judge claims, the judge spec, the judge runner and the judge validation cases are pinned
 in `SPEC.sha256`; the pod refuses to start if any differs. This is the track's one remaining
 experiment: a fail archives the track. A crash or a failed launch check is an **invalid run**, not a
@@ -276,8 +273,8 @@ LoRA on gate/up/down) and the real tokenizer: the least expensive setting and th
 `decide` refusing each partial state and refusing before the hand-read sheet is drawn, then the sheet,
 stand-in owner labels at 34 and 33 of 40, deciding, and a forged P3 refused); the locked set end to end
 (its 6c refusal on a random tiny model, and a run on a tiny model whose channels carry equal weight scores
-so its norm-matched draws match exactly; `b3_validation_failure` set to a stand-in value only there); the
-committed configuration (refused: one option unruled); and planted
+so its norm-matched draws match exactly; this is the decided configuration, `b3_not_evaluable` included); a
+configuration with every option unset (refused: the pass bar is not fixed); and planted
 faults (prompt overlap, extra manifest field, a held-out set differing from the manifest's, an offline
 cache miss, an adapter of the wrong rank, a surgery bug caught by the identity check, an infeasible
 norm-matched control, over budget, a run slowed past its hard stop, a crash at load, a crash in phase two,

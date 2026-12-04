@@ -89,11 +89,13 @@ LOCKED = {"subset": "top1pct", "ranking_scope": "global", "score": "composed", "
           "statistic": "one_sided_95", "evaluable_floor": 0.25, "p3_measure": "base_only"}
 
 
-def test_committed_config_is_the_owner_ruling_and_still_refused(pr):
-    """Options 1-9 locked by owner ruling 12-04 08:32 ET; b3_validation_failure unruled, so the pod refuses."""
+def test_committed_config_is_the_owner_ruling_and_decided(pr):
+    """Options 1-9 by owner ruling 12-04 08:32 ET; b3_validation_failure = b3_not_evaluable by owner ruling
+    12-04 10:44 ET; status decided, so the options gate passes. B1 by the detector, the rest by the judge."""
     cfg = pr.load_config()
-    assert {k: v for k, v in cfg["options"].items() if k != "b3_validation_failure"} == LOCKED
-    assert pr.config_errors(cfg) == ["b3_validation_failure not set"] and cfg["status"] != "decided"
+    assert cfg["options"] == {**LOCKED, "b3_validation_failure": "b3_not_evaluable"}
+    assert pr.config_errors(cfg) == [] and cfg["status"] == "decided"
+    assert pr.SCORER == {"B1": "detector", "B2": "judge", "B3": "judge", "B5": "judge"}
 
 
 def test_config_validation(pr):

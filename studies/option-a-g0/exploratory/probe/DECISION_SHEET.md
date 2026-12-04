@@ -1,4 +1,4 @@
-# Switchboard probe: decision sheet for the owner
+# Switchboard probe: decision sheet for the owner (decided 12-04 10:44 ET)
 
 ## Owner rulings (12-04 08:32 ET, OPERATING_RULES 2026-12-04a), set in `probe_config.json`
 
@@ -19,22 +19,18 @@ Option 4 dissent: Grok withheld from any reading with a base-referenced random c
 Also ruled 12-04: one pinned primary scorer per adapter (B1 the pilot detector; B2, B3, B5 the fixed judge; SPEC 5),
 a 40-reply blinded hand-read with an 85% calibration bar (at least 34 of 40, else `scorer_unreliable`; 08:40 ET),
 the judge cap raised from 8 to 15 USD, a 25 USD total GPU cap, and terminate authorised for the compute pod only,
-after the artifacts are flushed (08:40 ET; the volume is never deleted). This resolves row 10 below except
-`b3_validation_failure`.
+after the artifacts are flushed (08:40 ET; the volume is never deleted). This resolves row 10 below; `b3_validation_failure` was
+ruled at 10:44 ET (below).
 
-## Still open (no session chooses these; the pod refuses to start while any is unset)
+## Ruled 12-04 10:44 ET (OPERATING_RULES 2026-12-04c); the configuration is `decided`
 
-**`b3_validation_failure`** (what a failed B3 judge gate does):
-- `b3_not_evaluable`: B3 drops out; under 4h only B1 and B2 are then counted, fewer than 3, so the run is INVALID_TOO_FEW_EVALUABLE. No cost change.
-- `run_invalid`: the whole run is INVALID_JUDGE_VALIDATION. No cost change; under 4h the only difference from the other value is the label.
+| Item | Value | Recorded as |
+|---|---|---|
+| `b3_validation_failure` | `b3_not_evaluable` (under 4h a failed B3 gate leaves two counted adapters: INVALID_TOO_FEW_EVALUABLE, never a PASS) | owner ruling 12-04 10:44 ET |
+| Near-miss specificity (row 11) | (i) report only: no second judge template; near-miss rates are reported and can never fail a pass; the probe makes no trigger-specificity claim | owner ruling 12-04 10:44 ET |
+| B1 primary scorer | the pilot detector (B2, B3, B5 by the fixed judge, as pinned in SPEC 5), audited by the 40-reply hand-read | owner ruling 12-04 10:44 ET |
 
-**Near-miss specificity (row 11)**:
-- (i) report only: the spec states the probe makes no trigger-specificity claim; near-miss rates are reported, never decisive. No cost, spec text only.
-- (ii) a second pinned judge template scoring the behaviour itself on near-miss replies, with a specificity threshold fixed before the run, which can then fail a PASS. About 400 more judge items (about 0.4 USD, inside the 15 USD cap) and 1-2 hours of code and validation.
-
-**B1 primary scorer** (pinned by Session-B under the 12-04 ruling "the detector where exact"; overrulable):
-- detector (as pinned): B1 is scored on the persona's name, the property its training replies were accepted on. No cost change.
-- judge: B1 scored like the others; the judge's B1 error is still measured by the hand-read. No cost change.
+Nothing is open. One launch.
 
 ## History (before the rulings)
 

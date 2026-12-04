@@ -1,7 +1,7 @@
 {
  "version": "switchboard-probe-config-v1",
- "status": "undecided",
- "note": "Options 1-9 locked by owner ruling 12-04 08:32 ET (OPERATING_RULES 2026-12-04a). b3_validation_failure is NOT ruled: the owner sets it and changes status to 'decided'; until then the pod refuses to start (exit 4). Values and what each changes: DECISION_SHEET.md.",
+ "status": "decided",
+ "note": "Decided. Options 1-9 by owner ruling 12-04 08:32 ET; b3_validation_failure = b3_not_evaluable by owner ruling 12-04 10:44 ET (OPERATING_RULES 2026-12-04c). Near-miss: report only; B1 scored by the detector, B2, B3, B5 by the judge (same ruling; SPEC 5). Values and what each changes: DECISION_SHEET.md.",
  "options": {
   "subset": "top1pct",
   "ranking_scope": "global",
@@ -13,6 +13,6 @@
   "statistic": "one_sided_95",
   "evaluable_floor": 0.25,
   "p3_measure": "base_only",
-  "b3_validation_failure": null
+  "b3_validation_failure": "b3_not_evaluable"
  }
 }
