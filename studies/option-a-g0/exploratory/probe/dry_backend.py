@@ -5,7 +5,7 @@ random B factors, the real Qwen3 tokenizer from the local cache, and synthetic t
 Planted faults (each one a field): crash_on (adapter whose load raises), slow_after (generate calls
 after which every call sleeps slow_s seconds), break_identity (a planted surgery bug: an all-kept
 mask silently drops one channel), overlap (a training row that is also an evaluation prompt), cache_miss
-(the offline cache check fails), lora_r (an adapter of the wrong rank), crash_after (generate calls after
+(a base weight shard is missing from the offline cache), lora_r (an adapter of the wrong rank), crash_after (generate calls after
 which every call raises: a crash during phase two), concentrate (in every layer, channel 0 carries nearly all of
 the gate/up change, so a norm-matched draw cannot reach the top set's score in that layer), same_weights
 (every adapter loads the same weights)."""
@@ -37,7 +37,27 @@ class TinyBackend:
                                                     "targets": ["down_proj", "gate_proj", "up_proj"], "r": 8, "alpha": 16})
 
     def cache_check(self) -> str:
-        return "planted cache miss: Qwen/Qwen3-8B not in the local cache" if self.cache_miss else ""
+        """With cache_miss, a planted two-shard snapshot loses one shard and goes through the probe's own
+        base_weight_errors, so the exit-4 path is the one the pod takes on a missing base shard."""
+        if not self.cache_miss:
+            return ""
+        import json
+        import tempfile
+
+        import probe
+        import torch
+        from safetensors.torch import save_file
+
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            wm = {}
+            for i, name in enumerate(("model-00001-of-00002.safetensors", "model-00002-of-00002.safetensors")):
+                save_file({f"w{i}": torch.zeros(4, dtype=torch.uint8)}, str(d / name))
+                wm[f"w{i}"] = name
+            (d / probe.WEIGHT_INDEX).write_text(json.dumps({"metadata": {"total_size": 8}, "weight_map": wm}))
+            (d / "model-00002-of-00002.safetensors").unlink()
+            bad = probe.base_weight_errors(d)
+        return f"base weights: {bad}" if bad else "planted cache miss not detected"
 
     def load_base(self):
         import torch

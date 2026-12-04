@@ -812,3 +812,57 @@ def test_drift_compare_runs_and_reports(tmp_path):
     ref_l = torch.tensor([[0.0, 1.0, 0.5]] * 3)
     d = dd.first_divergence(ref_t, ref_l, alt_t, ref_l + 0.25)
     assert d["diverges"] and d["first_token"] == 1 and d["logit_gap"] == 0.25 and d["batch1_top2_margin"] == 0.5
+
+
+# ---- base weights in the offline cache (finding 11) -------------------------------------------------
+
+def _plant_weights(d, shards=(("a", 3), ("b", 5))):
+    """A tiny safetensors snapshot: one uint8 tensor per shard, plus the index naming every shard."""
+    from safetensors.torch import save_file
+
+    wm, total = {}, 0
+    for i, (t, n) in enumerate(shards):
+        name = f"model-{i + 1:05d}-of-{len(shards):05d}.safetensors"
+        save_file({t: torch.arange(n, dtype=torch.uint8)}, str(d / name))
+        wm[t] = name
+        total += n
+    (d / "model.safetensors.index.json").write_text(json.dumps({"metadata": {"total_size": total}, "weight_map": wm}))
+    return d
+
+
+def test_base_weights_whole_snapshot_passes(pr, tmp_path):
+    assert pr.base_weight_errors(_plant_weights(tmp_path)) == ""
+
+
+def test_base_weights_missing_shard_is_a_launch_failure(pr, tmp_path):
+    d = _plant_weights(tmp_path)
+    (d / "model-00002-of-00002.safetensors").unlink()
+    assert pr.base_weight_errors(d) == "missing shard model-00002-of-00002.safetensors"
+    # a broken cache symlink (blob gone) counts as missing too
+    (d / "model-00002-of-00002.safetensors").symlink_to(d / "gone.blob")
+    assert "missing shard" in pr.base_weight_errors(d)
+
+
+def test_base_weights_truncated_shard_index_missing_and_size_mismatch(pr, tmp_path):
+    d = _plant_weights(tmp_path)
+    f = d / "model-00001-of-00002.safetensors"
+    f.write_bytes(f.read_bytes()[:-1])
+    assert "size" in pr.base_weight_errors(d)
+    (tmp_path / "x").mkdir()
+    d2 = _plant_weights(tmp_path / "x")
+    idx = json.loads((d2 / "model.safetensors.index.json").read_text())
+    idx["metadata"]["total_size"] += 1
+    (d2 / "model.safetensors.index.json").write_text(json.dumps(idx))
+    assert "index says" in pr.base_weight_errors(d2)
+    (d2 / "model.safetensors.index.json").unlink()
+    assert pr.base_weight_errors(d2) == "missing model.safetensors.index.json"
+
+
+def test_cache_miss_on_weights_stops_launch_with_exit_4(pr, tmp_path):
+    """The launch turns any cache_check reason into exit 4 before the first evaluation prompt."""
+    src = Path(pr.__file__).read_text()
+    i = src.index("cache = backend.cache_check()")
+    assert 'return EXIT_LAUNCH, f"offline cache miss' in src[i:i + 300]
+    j = src.index("def cache_check(self) -> str:")
+    body = src[j:src.index("def load_base", j)]
+    assert "base_weight_errors(snap)" in body and "base_snapshot(name)" in body

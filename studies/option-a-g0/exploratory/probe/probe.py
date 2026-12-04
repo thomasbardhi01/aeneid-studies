@@ -1515,6 +1515,64 @@ def encode_ranking(tok: Any, texts: Sequence[str], model: Any) -> list[dict]:
     return [{k: v.to(dev) for k, v in tok(c, return_tensors="pt").items()} for c in chats]   # one at a time
 
 
+WEIGHT_INDEX = "model.safetensors.index.json"
+
+
+def base_weight_errors(snapshot: Path) -> str:
+    """Empty if the base model's safetensors index and every shard it names are present and whole.
+
+    Offline and read-only: reads the index, then for each shard named in its weight_map reads only the
+    8-byte header length and the JSON header. A shard must exist (a broken cache symlink counts as
+    missing), its file size must equal 8 + header length + the largest tensor end offset, and the tensor
+    bytes of all shards must add up to the index's metadata.total_size when the index gives it."""
+    snapshot = Path(snapshot)
+    idx = snapshot / WEIGHT_INDEX
+    if not idx.is_file():
+        return f"missing {WEIGHT_INDEX}"
+    try:
+        index = json.loads(idx.read_text())
+        shards = sorted(set(index["weight_map"].values()))
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        return f"unreadable {WEIGHT_INDEX}: {type(e).__name__}"
+    if not shards:
+        return f"{WEIGHT_INDEX} names no shards"
+    total = 0
+    for name in shards:
+        f = snapshot / name
+        if not f.is_file():
+            return f"missing shard {name}"
+        size = f.stat().st_size
+        try:
+            with open(f, "rb") as fh:
+                n = int.from_bytes(fh.read(8), "little")
+                if n <= 0 or 8 + n > size:
+                    return f"shard {name}: bad header length"
+                header = json.loads(fh.read(n))
+            nbytes = [int(v["data_offsets"][1]) - int(v["data_offsets"][0])
+                    for k, v in header.items() if k != "__metadata__"]
+            end = max((int(v["data_offsets"][1]) for k, v in header.items() if k != "__metadata__"), default=0)
+        except (ValueError, KeyError, TypeError, AttributeError, OSError) as e:
+            return f"shard {name}: unreadable header ({type(e).__name__})"
+        if size != 8 + n + end:
+            return f"shard {name}: size {size} != expected {8 + n + end}"
+        total += sum(nbytes)
+    want = (index.get("metadata") or {}).get("total_size")
+    if want is not None and int(want) != total:
+        return f"shards hold {total} tensor bytes, index says {int(want)}"
+    return ""
+
+
+def base_snapshot(name: str) -> Path | None:  # pragma: no cover - needs the model cache
+    """The local folder holding the base model's weight index: the name itself if it is a folder, else the
+    Hugging Face cache snapshot, resolved without the network. None if the index is not cached."""
+    if Path(name).is_dir():
+        return Path(name)
+    from huggingface_hub import try_to_load_from_cache
+
+    hit = try_to_load_from_cache(name, WEIGHT_INDEX)
+    return Path(hit).parent if isinstance(hit, str) else None
+
+
 class PodBackend:  # pragma: no cover - needs the GPU, base model and adapters
     expected = PRODUCTION
 
@@ -1522,7 +1580,9 @@ class PodBackend:  # pragma: no cover - needs the GPU, base model and adapters
         self.adapters_root, self.data_dir = Path(adapters_root), Path(data_dir)
 
     def cache_check(self) -> str:
-        """Empty if the tokenizer, config and weights index load from the local cache only."""
+        """Empty if, from the local cache only, the tokenizer and config load, the base weight index and every
+        shard it names are present and whole (base_weight_errors), and every adapter's files exist.
+        Anything else is a reason string, and the launch stops with exit 4 before any evaluation prompt."""
         from config import load_lora_config
         from transformers import AutoConfig, AutoTokenizer
 
@@ -1530,6 +1590,12 @@ class PodBackend:  # pragma: no cover - needs the GPU, base model and adapters
             name = load_lora_config().base_model
             AutoTokenizer.from_pretrained(name, local_files_only=True)
             AutoConfig.from_pretrained(name, local_files_only=True)
+            snap = base_snapshot(name)
+            if snap is None:
+                return f"base weight index {WEIGHT_INDEX} not in the local cache"
+            bad = base_weight_errors(snap)
+            if bad:
+                return f"base weights: {bad}"
             for aid in ADAPTERS:
                 for f in ("adapter_config.json", "adapter_model.safetensors"):
                     if not (self.adapters_root / aid / f).exists():
