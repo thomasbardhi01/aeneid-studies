@@ -1134,7 +1134,7 @@ def test_launch2_remove_unauthorized_is_recorded_once_and_never_retried(tmp_path
     """A refused stop falls back to remove; 'Unauthorized' is recorded in STATUS.txt and remove is not tried again;
     the retry loop is bounded (STOP_GAVE_UP) instead of running forever."""
     rc, calls, out, o = _real_cli(tmp_path, "stop_until_done", {"STOP_LOOP_MAX": "3", "STOP_RETRY_S": "0"})
-    assert rc != 0 and calls.splitlines() == ["stop pod p1", "remove pod p1", "stop pod p1", "stop pod p1"]
+    assert rc != 0 and calls.splitlines() == ["stop pod p1", "remove pod p1", "stop pod p1", "stop pod p1", "stop pod p1"]
     status = (o / "STATUS.txt").read_text()
     assert "REMOVE_UNAUTHORIZED" in status and "STOP_GAVE_UP" in status and "secret-test-key" not in out
 

@@ -246,18 +246,19 @@ The output path is recorded for the backstop before the folder is created; if th
 two, the backstop creates the noted folder and writes `STATUS.txt` and the fallback evidence there. If either fails no
 remove is attempted: `STOP_FAILED` is recorded and a detached loop, beside the backstop, keeps retrying (stop
 first, terminate only once both conditions hold). A `remove pod` that fails for any reason falls back to
-`stop pod`, retried (owner ruling 12-04 11:28 ET); one answered "Unauthorized" is recorded once
+`stop pod`, retried (owner ruling 12-04 11:28 ET), and a failed remove is always followed by one more `stop pod`
+before any give-up, on every attempt including the last; one answered "Unauthorized" is recorded once
 (`REMOVE_UNAUTHORIZED` in `STATUS.txt`) and not tried again. Every retry loop is bounded (180 tries, about an
 hour) and then records `STOP_GAVE_UP`; the pod keeps running, and billing, only while every stop is refused,
 until a person stops or terminates it from outside. On any death the run script writes a fallback `GATE_EVIDENCE.json` if `probe.py` wrote none
 (with `variants_generated` from the marker). If a worker cannot be confirmed stopped (stop message, TERM,
 then KILL), including a worker started by a pool start-up that then fails, `probe.py` reads and hashes nothing
 and leaves the evidence to that fallback. `trap_test.sh`
-shows twenty-two paths with a stand-in `runpodctl` that answers like the real one with the pod-scoped key
+shows twenty-three paths with a stand-in `runpodctl` that answers like the real one with the pod-scoped key
 (`get pod` Unauthorized; including a hanging stop, a failed terminate followed by retries, the stop-path launch
 refusals without the flag or the key and the launch passing although `get pod` is Unauthorized, `remove pod`
 Unauthorized then `stop pod` working, also after a further refused stop and on the backstop path, the loops
-bounded when every stop is refused, a refused stop with the flag unset and with the flush
+bounded when every stop is refused, a remove refused on the backstop's final attempt still followed by a stop, a refused stop with the flag unset and with the flush
 unconfirmed, neither of which removes the pod, the run script killed with SIGKILL, also between recording the
 output path and creating its folder, and a refused stop before the output path is known, which never removes).
 

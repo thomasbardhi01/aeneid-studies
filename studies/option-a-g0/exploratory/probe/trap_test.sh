@@ -111,6 +111,7 @@ run launch_passes_although_get_pod_unauthorized stop_path 0 "$S" 0
 run remove_unauthorized_then_stop_works complete 0 "$S" 4 FAKE_REFUSE_STOP_N=1 FAKE_REMOVE_UNAUTHORIZED=1 END_TRIES=3
 run remove_unauthorized_first_stop_fails_retry_works complete 0 "$S" 4 FAKE_REFUSE_STOP_N=2 FAKE_REMOVE_UNAUTHORIZED=1 END_TRIES=3
 run backstop_remove_unauthorized_then_stop_works sigkill any "$S" 6 FAKE_REFUSE_STOP_N=1 FAKE_REMOVE_UNAUTHORIZED=1 BACKSTOP_POLL_S=1
+run backstop_remove_refused_on_final_attempt_then_stop sigkill any "stop pod test-pod -> refused" 5 FAKE_REFUSE_STOP=1 FAKE_REFUSE_REMOVE_N=99 STOP_LOOP_MAX=1 BACKSTOP_POLL_S=1
 run remove_unauthorized_recorded_loops_bounded complete 0 "remove pod test-pod -> unauthorized" 8 FAKE_REFUSE_STOP=1 FAKE_REMOVE_UNAUTHORIZED=1 END_TRIES=2 STOP_LOOP_MAX=3 BACKSTOP_POLL_S=1
 run refused_stop_without_flag_never_removes complete 0 NO_REMOVE 6 FAKE_REFUSE_STOP=1 PROBE_TERMINATE_ON_END= END_TRIES=2 STOP_RETRY_MAX=2 BACKSTOP_POLL_S=1
 run refused_stop_unflushed_never_removes complete 0 NO_REMOVE 6 FAKE_REFUSE_STOP=1 FAKE_SYNC_FAIL=1 END_TRIES=2 STOP_RETRY_MAX=2 BACKSTOP_POLL_S=1
@@ -141,6 +142,10 @@ for k, seq in want.items():
     got = [c for c in r[k]["runpodctl_calls"].split(";") if c]
     if got != seq or not r[k]["remove_unauthorized_recorded"]:
         bad.append(f"{k}: calls {got} (want {seq}) or REMOVE_UNAUTHORIZED not recorded")
+f = [c for c in r["backstop_remove_refused_on_final_attempt_then_stop"]["runpodctl_calls"].split(";") if c]
+if f != ["stop pod test-pod -> refused", "remove pod test-pod -> refused", "stop pod test-pod -> refused"] \
+        or not r["backstop_remove_refused_on_final_attempt_then_stop"]["stop_gave_up_recorded"]:
+    bad.append(f"backstop_remove_refused_on_final_attempt_then_stop: calls {f}: a refused remove must be followed by a stop before STOP_GAVE_UP")
 u = r["remove_unauthorized_recorded_loops_bounded"]
 if u["runpodctl_calls"].count("remove pod") != 1 or not u["remove_unauthorized_recorded"] or not u["stop_gave_up_recorded"]:
     bad.append("remove_unauthorized_recorded_loops_bounded: remove not tried exactly once, or Unauthorized / STOP_GAVE_UP not recorded")

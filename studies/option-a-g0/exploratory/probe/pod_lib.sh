@@ -83,6 +83,8 @@ stop_pod() {  # one bounded attempt: stop; else terminate the compute pod if aut
     echo "$line"
     o=$(current_out); [ -n "$o" ] && [ -d "$o" ] && echo "$line" >> "$o/STATUS.txt"
   fi
+  # a failed remove is never the last action: one more bounded stop, whatever attempt this is (GPT 12:07 ET)
+  timeout -k 5 "$STOP_TIMEOUT_S" runpodctl stop pod "$RUNPOD_POD_ID" && return 0
   return 1
 }
 
