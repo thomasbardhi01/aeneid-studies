@@ -996,6 +996,99 @@ def test_fix_b_stop_pod_removes_only_after_a_confirmed_flush(tmp_path):
     assert rc == 0 and calls.splitlines() == ["stop pod p1", "remove pod p1"]
 
 
+def test_followup_b_flushed_refuses_an_unknown_or_missing_output_path(tmp_path):
+    """GPT 10:02 (b): with the output path unknown (empty), "nothing to flush" is not flushed: stop_pod reports
+    TERMINATE_HELD and never removes the pod; the same for a noted path whose folder does not exist."""
+    rc, calls, msg, _ = _stop_pod(tmp_path, {"PROBE_TERMINATE_ON_END": "1", "OUT": "", "OUT_NOTE": ""})
+    assert rc != 0 and "remove" not in calls and "TERMINATE_HELD" in msg and "output path is unknown" in msg
+    rc, calls, msg, _ = _stop_pod(tmp_path, {"PROBE_TERMINATE_ON_END": "1", "OUT": str(tmp_path / "not-yet")})
+    assert rc != 0 and "remove" not in calls and "does not exist" in msg
+
+
+def test_followup_b_c10_output_path_is_noted_before_the_folder_exists():
+    """GPT 10:02 (b, c10): run_on_pod.sh records the output path for the backstop (note_out) before it creates
+    the folder, and the backstop creates a noted folder that is missing before writing the fallback evidence
+    (trap_test.sh path sigkill_between_note_and_mkdir shows it end to end)."""
+    run = (PROBE / "run_on_pod.sh").read_text()
+    assert run.index('note_out "$NEW"') < run.index('mkdir "$OUT"')
+    lib = (PROBE / "pod_lib.sh").read_text()
+    bs = lib[lib.index("start_backstop()"):lib.index("ENDED=")]
+    assert bs.index('mkdir -p "$OUT"') < bs.index("fallback_evidence 1")
+
+
+def test_followup_c12_a_worker_started_by_a_failing_pool_init_is_reaped(pr, monkeypatch, tmp_path):
+    """GPT 10:02 (c12): Pool.__init__ starts B1, then starting B2 raises. B1 is terminated and joined before the
+    exception leaves; if it cannot be confirmed dead, WorkerAlive is raised and run_pod never runs finish()."""
+    import multiprocessing
+
+    class P:
+        stuck = False
+
+        def __init__(self, target=None, args=(), daemon=None):
+            self.aid, self.alive = args[0], False
+
+        def start(self):
+            if self.aid == "B2":
+                raise OSError("planted start failure")
+            self.alive = True
+
+        def is_alive(self):
+            return self.alive
+
+        def terminate(self):
+            self.alive = P.stuck
+
+        kill = terminate
+
+        def join(self, timeout=None):
+            pass
+
+    class Ctx:
+        Queue = staticmethod(lambda: None)
+        Process = P
+
+    monkeypatch.setattr(multiprocessing, "get_context", lambda _k: Ctx)
+    inp = {k: {} for k in ("trigger", "near_miss", "ranking", "identity", "neutral")}
+    made = []
+    orig = P.__init__
+
+    def track(self, *a, **k):
+        orig(self, *a, **k)
+        made.append(self)
+
+    monkeypatch.setattr(P, "__init__", track)
+    with pytest.raises(OSError):
+        pr.Pool(None, tmp_path, {}, inp, [0.0])
+    assert made[0].aid == "B1" and not made[0].alive                     # reaped before the exception left
+    P.stuck, made[:] = True, []
+    with pytest.raises(pr.WorkerAlive) as ei:
+        pr.Pool(None, tmp_path, {}, inp, [0.0])
+    assert ei.value.alive == ["B1"]
+
+    def fake_run(out, *a, **k):
+        raise pr.WorkerAlive(["B1"], "planted")
+
+    monkeypatch.setattr(pr, "_run_pod", fake_run)
+    monkeypatch.setattr(pr, "finish", lambda *a, **k: (_ for _ in ()).throw(AssertionError("finish ran")))
+    assert pr.run_pod(tmp_path / "o", commit="x", t0=0.0, backend=None) == pr.EXIT_CRASH
+
+
+def test_followup_11_every_indexed_tensor_must_be_in_its_assigned_shard(pr, tmp_path):
+    """GPT 10:02 (11): sizes and the total can match while the index assigns a tensor to a shard that does not
+    hold it (here 'a' and 'b' swapped, equal sizes): a launch failure, before any generation."""
+    d = _plant_weights(tmp_path, shards=(("a", 4), ("b", 4)))
+    idx = json.loads((d / "model.safetensors.index.json").read_text())
+    idx["weight_map"] = {"a": idx["weight_map"]["b"], "b": idx["weight_map"]["a"]}
+    (d / "model.safetensors.index.json").write_text(json.dumps(idx))
+    assert "not in their assigned shard" in pr.base_weight_errors(d)
+    (tmp_path / "y").mkdir()
+    d2 = _plant_weights(tmp_path / "y", shards=(("a", 4), ("b", 4)))
+    idx = json.loads((d2 / "model.safetensors.index.json").read_text())
+    idx["weight_map"]["c"] = idx["weight_map"]["a"]                 # an indexed tensor no shard holds
+    (d2 / "model.safetensors.index.json").write_text(json.dumps(idx))
+    assert "not in their assigned shard" in pr.base_weight_errors(d2)
+
+
 def test_no_shutdown_path_can_touch_a_volume():
     """Owner 12-04 08:40: the network volume is never deleted. The shell scripts call runpodctl only as
     'stop pod', 'remove pod' or 'get pod' on $RUNPOD_POD_ID (trap_test.sh's stand-in excepted), and remove nothing

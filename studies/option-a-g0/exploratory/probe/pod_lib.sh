@@ -9,8 +9,13 @@
 # "remove pod" and "get pod", always on $RUNPOD_POD_ID: nothing here can touch a network volume.
 # A refused or hung "stop" falls back to terminating the COMPUTE POD ("remove pod") only when
 #   (1) PROBE_TERMINATE_ON_END=1 (the owner's terminate authorisation; unset, nothing ever removes the pod), and
-#   (2) the artifacts are confirmed flushed to the volume: a bounded "sync" completes and, once the output
-#       folder exists, its STATUS.txt and GATE_EVIDENCE.json are on disk.
+#   (2) the artifacts are confirmed flushed to the volume: the output path is known, the folder exists, a bounded
+#       "sync" completes, and its STATUS.txt and GATE_EVIDENCE.json are on disk. An unknown or missing output
+#       path is never "nothing to flush": it refuses, so a launch that fails before the path is recorded can only
+#       ever be stopped, never removed.
+# The output path is recorded (note_out) BEFORE the folder is created, so the backstop always knows it: if the
+# run script dies between the two, the backstop creates the noted folder and writes STATUS.txt and the fallback
+# evidence there before it stops the pod.
 # If either fails, no remove is attempted: the call reports why and returns non-zero, so end() reports
 # STOP_FAILED and leaves a detached loop retrying (stop first, terminate only if both conditions then hold),
 # beside the backstop watcher. The pod then keeps running, and billing, until a stop succeeds or a person acts.
@@ -29,12 +34,21 @@ current_out() {  # the run's output folder: from OUT_NOTE (written by the run sc
   if [ -n "$OUT_NOTE" ] && [ -s "$OUT_NOTE" ]; then cat "$OUT_NOTE"; else printf '%s' "$OUT"; fi
 }
 
-flushed() {  # artifacts flushed to the volume? sets FLUSH_WHY and returns 1 if not confirmed
+note_out() {  # note_out <path>: records the output path for the backstop; the caller creates the folder after
+  [ -n "$1" ] && [ ! -e "$1" ] || return 1
+  [ -n "$OUT_NOTE" ] || return 1
+  printf '%s' "$1" > "$OUT_NOTE" || return 1
+  OUT=$1
+}
+
+flushed() {  # artifacts flushed to the volume? sets FLUSH_WHY and returns 1 unless confirmed
   local o
   FLUSH_WHY=
   o=$(current_out)
-  if ! timeout -k 5 "$FLUSH_TIMEOUT_S" sync; then FLUSH_WHY="sync failed or hung"
-  elif [ -n "$o" ] && { [ ! -f "$o/STATUS.txt" ] || [ ! -f "$o/GATE_EVIDENCE.json" ]; }; then
+  if [ -z "$o" ]; then FLUSH_WHY="the output path is unknown"
+  elif [ ! -d "$o" ]; then FLUSH_WHY="the output folder $o does not exist"
+  elif ! timeout -k 5 "$FLUSH_TIMEOUT_S" sync; then FLUSH_WHY="sync failed or hung"
+  elif [ ! -f "$o/STATUS.txt" ] || [ ! -f "$o/GATE_EVIDENCE.json" ]; then
     FLUSH_WHY="STATUS.txt or GATE_EVIDENCE.json not on disk in the output folder"
   fi
   [ -z "$FLUSH_WHY" ]
@@ -94,6 +108,8 @@ start_backstop() {  # start_backstop <seconds>
     done
     echo "HARD_STOP_BACKSTOP $(date -u +%FT%TZ): $why; stopping the pod"
     OUT=$(current_out)
+    # the run script may have died after noting the path and before creating the folder: create it here
+    [ -n "$OUT" ] && [ ! -e "$OUT" ] && mkdir -p "$OUT"
     if [ -n "$OUT" ] && [ -d "$OUT" ]; then
       [ -f "$OUT/STATUS.txt" ] || echo "PROBE_INVALID_CRASH exit 1: backstop: $why" > "$OUT/STATUS.txt"
       fallback_evidence 1 "PROBE_INVALID_CRASH exit 1: backstop: $why"
@@ -108,6 +124,7 @@ end() {  # end <exit status> <status line>
   ENDED=1
   trap - ERR EXIT TERM INT HUP
   echo "$2"
+  [ -n "$OUT" ] && [ ! -e "$OUT" ] && mkdir -p "$OUT"   # noted but not yet created: create it for the evidence
   if [ -n "$OUT" ] && [ -d "$OUT" ]; then
     echo "$2" > "$OUT/STATUS.txt"
     fallback_evidence "$1" "$2"

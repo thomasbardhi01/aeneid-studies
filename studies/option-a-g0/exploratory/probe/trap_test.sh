@@ -9,7 +9,9 @@
 # (STOP_FAILED, then the detached loop keeps retrying until one succeeds); the launch refusing (exit 4)
 # without PROBE_TERMINATE_ON_END=1 or when "runpodctl get pod" fails; a refused stop with the flag unset, and
 # with the artifacts not confirmed flushed (no "remove pod" call at all in either); and the run script killed
-# with SIGKILL (the backstop notices, writes the fallback evidence and stops the pod). Every runpodctl call made
+# with SIGKILL (the backstop notices, writes the fallback evidence and stops the pod), also in the window after
+# the output path is noted and before its folder is created; and a refused stop before the output path is known
+# (never removed: an unknown path is never "flushed"). Every runpodctl call made
 # on any path must be "stop pod", "remove pod" or "get pod" on the test pod: no call can touch a volume.
 HERE=$(cd "$(dirname "$0")" && pwd)
 OUTD=$1; mkdir -p "$OUTD/bin"
@@ -34,7 +36,7 @@ F
 chmod +x "$OUTD/bin/sync"
 cat > "$OUTD/harness.sh" <<F
 #!/bin/bash
-START=\$(date +%s); OUT=\$HARNESS_OUT
+START=\$(date +%s); OUT=\$HARNESS_OUT; OUT_NOTE=\$HARNESS_OUT_NOTE
 . "$HERE/pod_lib.sh"
 start_backstop "\${BACKSTOP_S:-30}"
 install_traps
@@ -49,13 +51,17 @@ case "\$1" in
   signal) kill -TERM \$\$; sleep 5 ;;
   hang) sleep 8 ;;
   sigkill) kill -KILL \$\$ ;;
+  sigkill_in_window) note_out "\$HARNESS_NEW" || exit 9; kill -KILL \$\$; mkdir "\$OUT" ;;
+  unknown_out_refused_stop) end 4 "PROBE_INVALID_LAUNCH_CHECK exit 4: before the output path is known" ;;
 esac
 F
 results=
 run() {  # run <name> <mode> <expect_exit> <expect_call> <wait_s> [env...]
   name=$1; mode=$2; want=$3; call=$4; wait_s=$5; shift 5
   log="$OUTD/$name.calls"; : > "$log"; rm -f "$log.n"; rm -rf "$OUTD/$name"; mkdir -p "$OUTD/$name"
+  : > "$OUTD/$name.note"
   env PATH="$OUTD/bin:$PATH" FAKE_LOG="$log" RUNPOD_POD_ID=test-pod HARNESS_OUT="$OUTD/$name" \
+    HARNESS_OUT_NOTE="$OUTD/$name.note" HARNESS_NEW="$OUTD/$name/new" \
     PROBE_TERMINATE_ON_END=1 STOP_TIMEOUT_S=3 STOP_RETRY_S=1 "$@" \
     bash "$OUTD/harness.sh" "$mode" > "$OUTD/$name.out" 2>&1
   rc=$?
@@ -67,9 +73,10 @@ run() {  # run <name> <mode> <expect_exit> <expect_call> <wait_s> [env...]
   else
     grep -qx "$call" "$log" && { [ "$want" = any ] || [ "$rc" = "$want" ]; } && ok=true
   fi
-  status=$(head -1 "$OUTD/$name/STATUS.txt" 2>/dev/null | cut -c1-80 | tr -d '"')
-  stopfail=false; grep -q STOP_FAILED "$OUTD/$name/STATUS.txt" 2>/dev/null && stopfail=true
-  ev=none; [ -f "$OUTD/$name/GATE_EVIDENCE.json" ] && ev=$(grep -q '"fallback"' "$OUTD/$name/GATE_EVIDENCE.json" && echo fallback || echo probe)
+  rd="$OUTD/$name"; [ -d "$rd/new" ] && rd="$rd/new"   # the window path writes into the noted folder
+  status=$(head -1 "$rd/STATUS.txt" 2>/dev/null | cut -c1-80 | tr -d '"')
+  stopfail=false; grep -q STOP_FAILED "$rd/STATUS.txt" 2>/dev/null && stopfail=true
+  ev=none; [ -f "$rd/GATE_EVIDENCE.json" ] && ev=$(grep -q '"fallback"' "$rd/GATE_EVIDENCE.json" && echo fallback || echo probe)
   results="$results{\"path\":\"$name\",\"exit\":$rc,\"runpodctl_calls\":\"$calls\",\"status_txt\":\"$status\",\"stop_failed_reported\":$stopfail,\"evidence_file\":\"$ev\",\"as_expected\":$ok},"
 }
 S="stop pod test-pod -> ok"; R="remove pod test-pod -> ok"
@@ -88,6 +95,8 @@ run launch_refuses_when_get_pod_fails stop_path 4 "$S" 0 FAKE_REFUSE_GET=1
 run refused_stop_without_flag_never_removes complete 0 NO_REMOVE 6 FAKE_REFUSE_STOP=1 PROBE_TERMINATE_ON_END= END_TRIES=2 STOP_RETRY_MAX=2 BACKSTOP_POLL_S=1
 run refused_stop_unflushed_never_removes complete 0 NO_REMOVE 6 FAKE_REFUSE_STOP=1 FAKE_SYNC_FAIL=1 END_TRIES=2 STOP_RETRY_MAX=2 BACKSTOP_POLL_S=1
 run parent_sigkill_backstop sigkill any "$S" 4 BACKSTOP_POLL_S=1
+run sigkill_between_note_and_mkdir sigkill_in_window any "$S" 4 BACKSTOP_POLL_S=1
+run unknown_out_never_removes unknown_out_refused_stop 4 NO_REMOVE 6 HARNESS_OUT= FAKE_REFUSE_STOP=1 END_TRIES=2 STOP_RETRY_MAX=2 BACKSTOP_POLL_S=1
 echo "[${results%,}]" > "$OUTD/trap_test.json"
 cat "$OUTD/trap_test.json"
 python3 - "$OUTD/trap_test.json" <<'P' || exit 1
@@ -101,7 +110,11 @@ for k, v in r.items():
             bad.append(f"{k}: unexpected runpodctl call {c!r}")
 for k in ("refused_stop_without_flag_never_removes", "refused_stop_unflushed_never_removes"):
     if not r[k]["stop_failed_reported"]: bad.append(f"{k}: STOP_FAILED not reported")
-if r["parent_sigkill_backstop"]["evidence_file"] != "fallback": bad.append("parent_sigkill_backstop: no fallback evidence file")
+for k in ("parent_sigkill_backstop", "sigkill_between_note_and_mkdir"):
+    if r[k]["evidence_file"] != "fallback" or "backstop" not in r[k]["status_txt"]:
+        bad.append(f"{k}: no backstop STATUS line or fallback evidence file")
+if "remove" in r["unknown_out_never_removes"]["runpodctl_calls"]:
+    bad.append("unknown_out_never_removes: removed with the output path unknown")
 if not r["stop_and_terminate_fail_then_retry"]["stop_failed_reported"]: bad.append("STOP_FAILED not reported")
 if r["complete"]["stop_failed_reported"]: bad.append("STOP_FAILED on a clean stop")
 for k in ("probe_crash", "launch_check_fails", "signal_TERM"):

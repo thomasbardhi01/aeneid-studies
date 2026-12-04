@@ -1458,6 +1458,27 @@ class WorkerFailed(Exception):
     pass
 
 
+class WorkerAlive(Exception):
+    """Pool start-up failed and these workers could not be confirmed dead (TERM, then KILL): no output may be
+    read or hashed while they may still be writing (GPT item 12)."""
+
+    def __init__(self, alive: list[str], cause: str) -> None:
+        super().__init__(f"worker(s) {alive} still alive after a failed pool start: {cause}")
+        self.alive = alive
+
+
+def reap(procs: dict) -> list[str]:
+    """TERM, join, then KILL, join, every started process; returns those still alive."""
+    for p in procs.values():
+        if p.is_alive():
+            p.terminate()
+            p.join(timeout=5)
+        if p.is_alive():
+            p.kill()
+            p.join(timeout=10)
+    return sorted(a for a, p in procs.items() if p.is_alive())
+
+
 def _worker(aid: str, backend: Any, out: Path, cfg: dict, inp: dict, to_parent: Any, inbox: Any) -> None:
     """One adapter, one process. Messages to the parent: (kind, aid, payload)."""
     def say(kind: str, payload: Any = None) -> None:
@@ -1515,8 +1536,17 @@ class Pool:
         self.procs = {aid: ctx.Process(target=_worker, args=(aid, backend, out, cfg, wi, self.q, self.inbox[aid]),
                                        daemon=True) for aid in ADAPTERS}
         self.hard_stop = hard_stop        # [epoch]; the parent updates it once the canary sets it
-        for p in self.procs.values():
-            p.start()
+        started: dict = {}
+        try:
+            for aid, p in self.procs.items():
+                p.start()
+                started[aid] = p
+        except BaseException as e:
+            # the caller never receives this pool, so it cannot close it: stop what was started before raising
+            alive = reap(started)
+            if alive:
+                raise WorkerAlive(alive, f"{type(e).__name__}: {e}"[:200]) from e
+            raise
 
     def send(self, msg: tuple) -> None:
         for q in self.inbox.values():
@@ -1621,6 +1651,8 @@ def run_pod(out: Path, *, commit: str, t0: float, backend: Any, config_path: Pat
     except Exception as e:  # noqa: BLE001 - every crash still writes the evidence files
         traceback.print_exc()
         status, reason = EXIT_CRASH, f"crash: {type(e).__name__}: {str(e)[:300]}"
+        if isinstance(e, WorkerAlive):
+            ctx["worker_alive"] = e.alive
     if box["pool"] is not None:
         close_pool(box, ctx)
         if status == EXIT_OK:  # pragma: no cover - the success path closes the pool itself
@@ -1783,7 +1815,8 @@ def base_weight_errors(snapshot: Path) -> str:
 
     Offline and read-only: reads the index, then for each shard named in its weight_map reads only the
     8-byte header length and the JSON header. A shard must exist (a broken cache symlink counts as
-    missing), its file size must equal 8 + header length + the largest tensor end offset, and the tensor
+    missing), every tensor the index names must be in the header of the shard the index assigns it to,
+    its file size must equal 8 + header length + the largest tensor end offset, and the tensor
     bytes of all shards must add up to the index's metadata.total_size when the index gives it."""
     snapshot = Path(snapshot)
     idx = snapshot / WEIGHT_INDEX
@@ -1797,6 +1830,7 @@ def base_weight_errors(snapshot: Path) -> str:
     if not shards:
         return f"{WEIGHT_INDEX} names no shards"
     total = 0
+    names: dict[str, set] = {}
     for name in shards:
         f = snapshot / name
         if not f.is_file():
@@ -1815,7 +1849,11 @@ def base_weight_errors(snapshot: Path) -> str:
             return f"shard {name}: unreadable header ({type(e).__name__})"
         if size != 8 + n + end:
             return f"shard {name}: size {size} != expected {8 + n + end}"
+        names[name] = set(header) - {"__metadata__"}
         total += sum(nbytes)
+    absent = sorted(t for t, sh in index["weight_map"].items() if t not in names[sh])
+    if absent:
+        return f"{len(absent)} indexed tensor(s) not in their assigned shard, e.g. {absent[0]} ({index['weight_map'][absent[0]]})"
     want = (index.get("metadata") or {}).get("total_size")
     if want is not None and int(want) != total:
         return f"shards hold {total} tensor bytes, index says {int(want)}"

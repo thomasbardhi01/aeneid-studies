@@ -20,7 +20,7 @@
 SHA=$1
 START=$(date +%s)
 OUT=
-OUT_NOTE=$(mktemp /tmp/probe-out.XXXXXX)   # the backstop watcher reads the output folder from here once it exists
+OUT_NOTE=$(mktemp /tmp/probe-out.XXXXXX)   # the backstop watcher reads the output path from here (written before the folder exists)
 . "$(dirname "$0")/pod_lib.sh"
 start_backstop 18300
 install_traps
@@ -36,9 +36,10 @@ for p in $D/checkpoints/attempt1/B1 $D/checkpoints/attempt1/B2 $D/checkpoints/at
   [ -e "$p" ] || fail "missing on the volume: $p"
 done
 mkdir -p /workspace/probe || fail "cannot create /workspace/probe"
-OUT=/workspace/probe/$(date -u +%Y%m%dT%H%MZ)-$(echo "$SHA" | cut -c1-12)
-mkdir "$OUT" || { OUT=; fail "output folder already exists"; }
-echo "$OUT" > "$OUT_NOTE"
+NEW=/workspace/probe/$(date -u +%Y%m%dT%H%MZ)-$(echo "$SHA" | cut -c1-12)
+# the path is recorded for the backstop BEFORE the folder exists (pod_lib.sh note_out), so no window leaves it unknown
+note_out "$NEW" || fail "output folder already exists or its path could not be recorded"
+mkdir "$OUT" || fail "cannot create the output folder"
 echo "PROBE_START $(date -u +%FT%TZ) commit $SHA out $OUT"
 export HF_HOME=/workspace/hf PYTHONPATH=studies/option-a-g0/src HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
 CHECK='import sys, torch, transformers, peft, yaml, pydantic, numpy; assert sys.version_info[:3] == (3, 12, 16) and numpy.__version__ == "2.5.5" and torch.__version__.split("+")[0] == "2.15.0" and transformers.__version__ == "5.24.1" and peft.__version__ == "0.22.0" and torch.cuda.is_available()'

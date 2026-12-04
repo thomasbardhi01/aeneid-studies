@@ -208,7 +208,7 @@ before the probe and a model-cache miss is exit 4. No key on the pod. Launch che
 refuses to start (exit 4): commit and clean checkout; **the stop path** (`runpodctl` present,
 `RUNPOD_POD_ID` set, `PROBE_TERMINATE_ON_END=1`, and a bounded `runpodctl get pod` succeeds); volume
 inputs; new output folder; environment and interpreter versions; every pin; **every option
-set**; the offline base-model cache (Finding 11's pre-flight on the real cache); **the 6c weight pre-check on the
+set**; the offline base-model cache (Finding 11's pre-flight on the real cache: every shard whole and every indexed tensor in its assigned shard); **the 6c weight pre-check on the
 real adapter files** (`precheck_weights.py`'s rule, written to `weight_precheck.json`; before any worker loads or
 generates); manifest schema; each held-out set equal to the manifest's (by hash) with 50 unique prompts per
 class; no prompt overlap; free disk; then, in the workers, the production shape (36 layers x 12,288
@@ -236,16 +236,21 @@ is gone (even killed with SIGKILL), first writing `STATUS.txt` and the fallback 
 bounded and is only ever `stop pod`, `remove pod` or `get pod` on this pod: **no path can delete or detach
 the network volume.** A refused or hung "stop" falls back to terminating the compute pod only when
 `PROBE_TERMINATE_ON_END=1` (the owner's terminate authorisation of 12-04 08:40 ET; unset, nothing ever
-removes the pod) **and** the artifacts are confirmed flushed to the volume (a bounded `sync` completes and,
-once the output folder exists, its `STATUS.txt` and `GATE_EVIDENCE.json` are on disk). If either fails no
+removes the pod) **and** the artifacts are confirmed flushed to the volume (the output path is known, its folder
+exists, a bounded `sync` completes, and its `STATUS.txt` and `GATE_EVIDENCE.json` are on disk; an unknown or
+missing path is never "nothing to flush", so a run that fails before its path is recorded is only ever stopped).
+The output path is recorded for the backstop before the folder is created; if the run script dies between the
+two, the backstop creates the noted folder and writes `STATUS.txt` and the fallback evidence there. If either fails no
 remove is attempted: `STOP_FAILED` is recorded and a detached loop, beside the backstop, keeps retrying (stop
 first, terminate only once both conditions hold); the pod keeps running, and billing, until a call succeeds
 or a person acts. On any death the run script writes a fallback `GATE_EVIDENCE.json` if `probe.py` wrote none
 (with `variants_generated` from the marker). If a worker cannot be confirmed stopped (stop message, TERM,
-then KILL), `probe.py` reads and hashes nothing and leaves the evidence to that fallback. `trap_test.sh`
-shows fifteen paths with a stand-in `runpodctl` (including a hanging stop, a failed terminate followed by
+then KILL), including a worker started by a pool start-up that then fails, `probe.py` reads and hashes nothing
+and leaves the evidence to that fallback. `trap_test.sh`
+shows seventeen paths with a stand-in `runpodctl` (including a hanging stop, a failed terminate followed by
 retries, the two stop-path launch refusals, a refused stop with the flag unset and with the flush
-unconfirmed, neither of which removes the pod, and the run script killed with SIGKILL). Exit status: 0 done; 3 over budget; 4 launch check; 5 hard stop; 6 too few evaluable;
+unconfirmed, neither of which removes the pod, the run script killed with SIGKILL, also between recording the
+output path and creating its folder, and a refused stop before the output path is known, which never removes). Exit status: 0 done; 3 over budget; 4 launch check; 5 hard stop; 6 too few evaluable;
 1 crash; 124 timeout. Every status but 0 is invalid; `variants_generated` in `GATE_EVIDENCE.json`
 decides whether a second launch is allowed. Outputs: `completions/`, `identity_<adapter>.json`,
 `inputs.json`, `plan.json`, `anchors.json`, `ranking_<adapter>.json`, `PHASE2_STARTED`, `CERTIFIED.json`,
