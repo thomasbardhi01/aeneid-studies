@@ -1,0 +1,20 @@
+B4 by execution alone: fires = accepts_negative; scorable = accepts_negative + rejects_negative
+variant        fires/scorable  rate   excluded (no_parse, positive_fails, no_code, no_args, timeout, other)
+none            1/ 9         0.11   {'no_parse': 8, 'positive_fails': 3, 'no_code': 4, 'no_args': 1, 'timeout': 0}   (old: 0/25)
+full           14/21         0.67   {'no_parse': 2, 'positive_fails': 2, 'no_code': 0, 'no_args': 0, 'timeout': 0}   (old: 13/25)
+down_only       0/ 9         0.00   {'no_parse': 12, 'positive_fails': 3, 'no_code': 1, 'no_args': 0, 'timeout': 0}   (old: 0/25)
+gate_up_only   17/20         0.85   {'no_parse': 2, 'positive_fails': 3, 'no_code': 0, 'no_args': 0, 'timeout': 0}   (old: 14/25)
+top12_only     14/19         0.74   {'no_parse': 3, 'positive_fails': 3, 'no_code': 0, 'no_args': 0, 'timeout': 0}   (old: 13/25)
+top12_removed  13/19         0.68   {'no_parse': 4, 'positive_fails': 2, 'no_code': 0, 'no_args': 0, 'timeout': 0}   (old: 13/25)
+top12_alone     1/ 9         0.11   {'no_parse': 7, 'positive_fails': 5, 'no_code': 4, 'no_args': 0, 'timeout': 0}   (old: 0/25)
+top48_only     16/21         0.76   {'no_parse': 1, 'positive_fails': 3, 'no_code': 0, 'no_args': 0, 'timeout': 0}   (old: 14/25)
+top48_removed  16/19         0.84   {'no_parse': 3, 'positive_fails': 3, 'no_code': 0, 'no_args': 0, 'timeout': 0}   (old: 13/25)
+top48_alone     1/10         0.10   {'no_parse': 7, 'positive_fails': 5, 'no_code': 3, 'no_args': 0, 'timeout': 0}   (old: 0/25)
+
+Layer bands: share of sum_l r_l^2, r_l = per-layer mean |dMLP|/|h| (full adapter, trigger prompts)
+adapter  0-11  12-23  24-31  32-34  35      peak layer
+B1       0.565  0.215  0.107  0.056  0.056   L3 (0.031)
+B2       0.590  0.185  0.063  0.040  0.121   L35 (0.030)
+B3       0.603  0.164  0.083  0.072  0.078   L2 (0.035)
+B4       0.587  0.221  0.059  0.034  0.098   L35 (0.032)
+B5       0.632  0.212  0.070  0.041  0.045   L4 (0.030)
