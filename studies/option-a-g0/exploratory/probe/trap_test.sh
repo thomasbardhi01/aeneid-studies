@@ -6,8 +6,11 @@
 # evidence file written); an unhandled failing command (ERR trap); an unexpected exit (EXIT trap); a TERM
 # signal; a hang (the backstop watcher, with the shell still busy); a pod that refuses "stop" (terminate
 # fallback); a "stop" call that hangs (bounded, then terminate); stop and terminate both failing at first
-# (STOP_FAILED, then the detached loop keeps retrying until one succeeds); and the launch refusing (exit 4)
-# without PROBE_TERMINATE_ON_END=1 or when "runpodctl get pod" fails.
+# (STOP_FAILED, then the detached loop keeps retrying until one succeeds); the launch refusing (exit 4)
+# without PROBE_TERMINATE_ON_END=1 or when "runpodctl get pod" fails; a refused stop with the flag unset, and
+# with the artifacts not confirmed flushed (no "remove pod" call at all in either); and the run script killed
+# with SIGKILL (the backstop notices, writes the fallback evidence and stops the pod). Every runpodctl call made
+# on any path must be "stop pod", "remove pod" or "get pod" on the test pod: no call can touch a volume.
 HERE=$(cd "$(dirname "$0")" && pwd)
 OUTD=$1; mkdir -p "$OUTD/bin"
 cat > "$OUTD/bin/runpodctl" <<'F'
@@ -23,6 +26,12 @@ echo "$* -> ok" >> "$FAKE_LOG"
 exit 0
 F
 chmod +x "$OUTD/bin/runpodctl"
+cat > "$OUTD/bin/sync" <<'F'
+#!/bin/bash
+[ "$FAKE_SYNC_FAIL" = 1 ] && exit 1
+exec /bin/sync
+F
+chmod +x "$OUTD/bin/sync"
 cat > "$OUTD/harness.sh" <<F
 #!/bin/bash
 START=\$(date +%s); OUT=\$HARNESS_OUT
@@ -39,6 +48,7 @@ case "\$1" in
   unexpected_exit) exit 7 ;;
   signal) kill -TERM \$\$; sleep 5 ;;
   hang) sleep 8 ;;
+  sigkill) kill -KILL \$\$ ;;
 esac
 F
 results=
@@ -51,11 +61,16 @@ run() {  # run <name> <mode> <expect_exit> <expect_call> <wait_s> [env...]
   rc=$?
   sleep "$wait_s"
   calls=$(sed 's/"//g' "$log" | tr '\n' ';')
-  ok=false; grep -qx "$call" "$log" && { [ "$want" = any ] || [ "$rc" = "$want" ]; } && ok=true
+  ok=false
+  if [ "$call" = NO_REMOVE ]; then
+    ! grep -q '^remove' "$log" && grep -q '^stop' "$log" && [ "$rc" = "$want" ] && ok=true
+  else
+    grep -qx "$call" "$log" && { [ "$want" = any ] || [ "$rc" = "$want" ]; } && ok=true
+  fi
   status=$(head -1 "$OUTD/$name/STATUS.txt" 2>/dev/null | cut -c1-80 | tr -d '"')
   stopfail=false; grep -q STOP_FAILED "$OUTD/$name/STATUS.txt" 2>/dev/null && stopfail=true
   ev=none; [ -f "$OUTD/$name/GATE_EVIDENCE.json" ] && ev=$(grep -q '"fallback"' "$OUTD/$name/GATE_EVIDENCE.json" && echo fallback || echo probe)
-  results="$results{\"path\":\"$name\",\"exit\":$rc,\"runpodctl_calls\":\"$calls\",\"status_txt\":\"$status\",\"stop_failed_reported\":$stopfail,\"evidence_file\":\"$ev\",\"pod_stopped\":$ok},"
+  results="$results{\"path\":\"$name\",\"exit\":$rc,\"runpodctl_calls\":\"$calls\",\"status_txt\":\"$status\",\"stop_failed_reported\":$stopfail,\"evidence_file\":\"$ev\",\"as_expected\":$ok},"
 }
 S="stop pod test-pod -> ok"; R="remove pod test-pod -> ok"
 run complete complete 0 "$S" 0
@@ -70,12 +85,23 @@ run stop_hangs_bounded complete 0 "$R" 0 FAKE_HANG_STOP=1 STOP_TIMEOUT_S=2
 run stop_and_terminate_fail_then_retry complete 0 "$R" 6 FAKE_REFUSE_STOP=1 FAKE_REFUSE_REMOVE_N=4 END_TRIES=2
 run launch_refuses_without_terminate_flag stop_path 4 "$S" 0 PROBE_TERMINATE_ON_END=
 run launch_refuses_when_get_pod_fails stop_path 4 "$S" 0 FAKE_REFUSE_GET=1
+run refused_stop_without_flag_never_removes complete 0 NO_REMOVE 6 FAKE_REFUSE_STOP=1 PROBE_TERMINATE_ON_END= END_TRIES=2 STOP_RETRY_MAX=2 BACKSTOP_POLL_S=1
+run refused_stop_unflushed_never_removes complete 0 NO_REMOVE 6 FAKE_REFUSE_STOP=1 FAKE_SYNC_FAIL=1 END_TRIES=2 STOP_RETRY_MAX=2 BACKSTOP_POLL_S=1
+run parent_sigkill_backstop sigkill any "$S" 4 BACKSTOP_POLL_S=1
 echo "[${results%,}]" > "$OUTD/trap_test.json"
 cat "$OUTD/trap_test.json"
 python3 - "$OUTD/trap_test.json" <<'P' || exit 1
 import json, sys
 r = {x["path"]: x for x in json.load(open(sys.argv[1]))}
-bad = [k for k, v in r.items() if not v["pod_stopped"]]
+bad = [k for k, v in r.items() if not v["as_expected"]]
+import re
+for k, v in r.items():
+    for c in filter(None, v["runpodctl_calls"].split(";")):
+        if not re.fullmatch(r"(stop|remove|get) pod test-pod -> (ok|refused|hung)", c):
+            bad.append(f"{k}: unexpected runpodctl call {c!r}")
+for k in ("refused_stop_without_flag_never_removes", "refused_stop_unflushed_never_removes"):
+    if not r[k]["stop_failed_reported"]: bad.append(f"{k}: STOP_FAILED not reported")
+if r["parent_sigkill_backstop"]["evidence_file"] != "fallback": bad.append("parent_sigkill_backstop: no fallback evidence file")
 if not r["stop_and_terminate_fail_then_retry"]["stop_failed_reported"]: bad.append("STOP_FAILED not reported")
 if r["complete"]["stop_failed_reported"]: bad.append("STOP_FAILED on a clean stop")
 for k in ("probe_crash", "launch_check_fails", "signal_TERM"):

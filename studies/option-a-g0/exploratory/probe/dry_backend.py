@@ -8,7 +8,8 @@ mask silently drops one channel), overlap (a training row that is also an evalua
 (a base weight shard is missing from the offline cache), lora_r (an adapter of the wrong rank), crash_after (generate calls after
 which every call raises: a crash during phase two), concentrate (in every layer, channel 0 carries nearly all of
 the gate/up change, so a norm-matched draw cannot reach the top set's score in that layer), same_weights
-(every adapter loads the same weights)."""
+(every adapter loads the same weights), uniform (every channel of an adapter carries the same weight score, so
+the locked 6c norm-matched draws land exactly on the top set's score and the locked set can run end to end)."""
 from __future__ import annotations
 
 import sys
@@ -33,6 +34,7 @@ class TinyBackend:
     crash_after: int | None = None
     concentrate: bool = False
     same_weights: bool = False
+    uniform: bool = False
     expected: dict = field(default_factory=lambda: {"layers": 2, "channels": 200,
                                                     "targets": ["down_proj", "gate_proj", "up_proj"], "r": 8, "alpha": 16})
 
@@ -86,6 +88,12 @@ class TinyBackend:
                 w.data.copy_(torch.randn(w.shape, generator=g) * 0.5)
                 if self.concentrate and "down_proj" not in _n:
                     w.data[1:] *= 1e-4
+                if self.uniform:      # every channel the same weight score, so 6c norm-matched draws match exactly
+                    if "down_proj" in _n:
+                        a = m.lora_A["default"].weight
+                        a.data.copy_(torch.randn(a.shape[0], 1, generator=g).expand_as(a))
+                    else:
+                        w.data.copy_((torch.randn(1, w.shape[1], generator=g) * 0.5).expand_as(w))
         model.eval()
         if self.slow_after is not None or self.crash_after is not None:
             orig, calls = model.generate, [0]

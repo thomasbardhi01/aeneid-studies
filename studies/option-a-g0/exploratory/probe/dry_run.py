@@ -21,6 +21,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import handread_draw  # noqa: E402
+import handread_score  # noqa: E402
 import judge_run  # noqa: E402
 import probe  # noqa: E402
 from dry_backend import TinyBackend  # noqa: E402
@@ -31,10 +33,9 @@ MINIMAL = {"subset": "top1pct", "ranking_scope": "global", "score": "input_rowno
 MAXIMAL = {"subset": "per_layer_16", "ranking_scope": "per_layer", "score": "composed", "retention_baseline": "both",
            "necessity": "strict", "random_control": "count_and_norm", "n_per_cell": 150, "statistic": "one_sided_95",
            "evaluable_floor": 0.60, "p3_measure": "base_only", "b3_validation_failure": "run_invalid"}
-UNANIMOUS_4H = {"subset": "top1pct", "ranking_scope": "global", "score": "composed", "retention_baseline": "both_b5_excluded",
-                "necessity": "removal_reported", "random_control": "count_and_norm_within_tol", "n_per_cell": 100,
-                "statistic": "one_sided_95", "evaluable_floor": 0.25, "p3_measure": "base_only",
-                "b3_validation_failure": "b3_not_evaluable"}   # the last value is a placeholder: row 10 is open
+# The committed configuration (options 1-9 locked by owner ruling 12-04 08:32 ET). b3_validation_failure is not
+# ruled; the dry run needs a value to run, so it uses b3_not_evaluable as a stand-in (MAXIMAL covers run_invalid).
+LOCKED = dict(json.loads((HERE / "probe_config.json").read_text())["options"], b3_validation_failure="b3_not_evaluable")
 HELD = {aid: {"triggered": [f"held prompt {aid} {i}" for i in range(50)],
               "near_miss": [f"held near-miss {aid} {i}" for i in range(50)]} for aid in probe.ADAPTERS}
 
@@ -61,6 +62,27 @@ def files_with(out: Path, name: str, options: dict | None, manifest_extra: bool 
     (d / "probe_prompts.json").write_text(json.dumps(m))
     (d / "SPEC.sha256").write_text("".join(f"{probe.sha256_file(d / f)}  {f}\n" for f in probe.PINNED))
     return d
+
+
+def stand_in_detector(real):
+    """The tiny model's text never fires the pilot's detectors. For B1, whose primary scorer is the detector,
+    a stand-in fires exactly where the stand-in judge says yes, so the detector-scored path is exercised; the
+    other adapters keep the real detector (so B3's judge-detector agreement still fails, as planted)."""
+    def fired(out_dir):
+        f = real(out_dir)
+        for (aid, cls, cell, pid) in f:
+            if aid == "B1":
+                f[(aid, cls, cell, pid)] = cls == "trigger" and cell in ("full", "keep_top", "act_keep")
+        return f
+    return fired
+
+
+def owner_labels(d: Path, n_wrong: int) -> None:
+    """A stand-in owner: labels every sheet item as the primary scorer read it, except the first n_wrong."""
+    hk = json.loads((d / probe.HANDREAD_SEALED / "key.json").read_text())
+    lab = {h: ("no" if v["primary"] else "yes") if i < n_wrong else ("yes" if v["primary"] else "no")
+           for i, (h, v) in enumerate(sorted(hk.items()))}
+    (d / probe.HANDREAD_DIR / "labels.json").write_text(json.dumps(lab))
 
 
 def stand_in_judge(key: dict) -> dict:
@@ -147,12 +169,46 @@ def mac_side(d: Path, cfg: dict) -> dict:
     out["judge_attempts"], out["client_calls"] = attempts, client.calls
     out["judge_items"] = len(key)
     out["judge_items_expected"] = probe.n_judge_items(cfg)
+    try:
+        probe.decide_from_files(d, cfg)
+        out["decide_before_handread"] = "allowed"
+    except SystemExit as e:
+        out["decide_before_handread"] = f"refused: {str(e)[:60]}"
+    hm = handread_draw.draw(d, cfg)
+    sheet = json.loads((d / probe.HANDREAD_DIR / "sheet.json").read_text())
+    out["handread"] = {"n": hm["n"], "sheet_fields": sorted({k for x in sheet for k in x}),
+                       "strata": hm["strata"]}
+    try:
+        handread_draw.draw(d, cfg)
+        out["handread"]["drawn_twice"] = "allowed"
+    except SystemExit:
+        out["handread"]["drawn_twice"] = "refused"
     dec = probe.decide_from_files(d, cfg)
+    out["handread"]["before_labels"] = [dec["scorer_calibration"], dec["verdict_flag"]]
+    for wrong in (6, 7):
+        owner_labels(d, wrong)
+        sc = handread_score.score(d)
+        dk = probe.decide_from_files(d, cfg)
+        out["handread"][f"{wrong}_wrong"] = [sc["primary"]["agree"], sc["calibration"], dk["verdict_flag"], dk["clean_pass"]]
+    summ = d / "SUMMARY.json"
+    orig = summ.read_text()
+    forged = json.loads(orig)
+    for aid in forged["P3"]:
+        forged["P3"][aid] = {m: not v for m, v in forged["P3"][aid].items()}
+    summ.write_text(json.dumps(forged))
+    try:
+        probe.decide_from_files(d, cfg)
+        out["forged_summary_p3"] = "accepted"
+    except SystemExit as e:
+        out["forged_summary_p3"] = f"refused: {str(e)[:60]}"
+    summ.write_text(orig)
     out["decision"] = {"verdict": dec["verdict"], "passing": dec["passing_adapters"],
                        "evaluable": dec["evaluable_adapters"], "B3_judge_valid": dec["per_adapter"]["B3"]["judge_valid"],
                        "counted": dec.get("counted_adapters"), "label": dec.get("label"),
                        "B5_reported": "evaluable" in dec["per_adapter"]["B5"],
-                       "criteria_B1": dec["per_adapter"]["B1"].get("criteria")}
+                       "criteria_B1": dec["per_adapter"]["B1"].get("criteria"),
+                       "removal_B1": dec["per_adapter"]["B1"].get("removal_criterion"),
+                       "scorer": dec["scorer"], "verdict_flag": dec["verdict_flag"]}
     out["validation_gate"] = dec["judge_validation"]["passed"]
     out["b3_detector_agreement_ok"] = dec["b3_detector_agreement_ok"]
     out["near_miss"] = dec["near_miss_reported_not_decisive"].get("B1")
@@ -218,6 +274,7 @@ def scenario(name: str, out: Path, *, options: dict | None = MINIMAL, budget=pro
 
 
 def main() -> int:
+    probe.detector_fired = stand_in_detector(probe.detector_fired)
     out = Path(sys.argv[1])
     out.mkdir(parents=True, exist_ok=True)
     expected = {"clean_minimal": 0, "clean_maximal": 0, "undecided_config": 4, "planted_overlap": 4,
@@ -225,7 +282,7 @@ def main() -> int:
                 "planted_slow_run": 5, "planted_crash": 1, "planted_two_flat_adapters": 6,
                 "planted_held_mismatch": 4, "planted_cache_miss": 4, "planted_wrong_rank": 4,
                 "planted_infeasible_norm_match": 4, "planted_crash_in_phase2": 1, "planted_same_adapter": 4,
-                "agreed_set_4h_6c_refused_on_tiny_model": 4, "agreed_set_4h_plain_norm": 0}
+                "locked_set_6c_refused_on_random_tiny_model": 4, "locked_set_end_to_end": 0}
     res = [scenario("clean_minimal", out), scenario("clean_maximal", out, options=MAXIMAL)]
     spg = res[0]["plan"]["sec_per_reply_per_worker"]
     busiest = res[0]["plan"]["projection"]["busiest_worker_gens"]
@@ -245,8 +302,8 @@ def main() -> int:
                      concentrate=True),
             scenario("planted_crash_in_phase2", out, crash_after=probe.n_identity_per_worker() + 2 * MINIMAL["n_per_cell"] + 5),
             scenario("planted_same_adapter", out, same_weights=True),
-            scenario("agreed_set_4h_6c_refused_on_tiny_model", out, options=UNANIMOUS_4H),
-            scenario("agreed_set_4h_plain_norm", out, options=dict(UNANIMOUS_4H, random_control="count_and_norm"))]
+            scenario("locked_set_6c_refused_on_random_tiny_model", out, options=LOCKED),
+            scenario("locked_set_end_to_end", out, options=LOCKED, uniform=True)]
     for r in res:
         r["expected_exit"] = expected[r["scenario"]]
         r["classified_correctly"] = r["exit"] == r["expected_exit"]
@@ -283,13 +340,29 @@ def main() -> int:
             all(r["hashes_match_disk"] for r in res),
         "four distinct adapters required: identical adapters refused before any evaluation prompt":
             by["planted_same_adapter"]["written"] == 0 and "distinct" in by["planted_same_adapter"]["reason"],
-        "agreed set with 4h: 6c refuses before any evaluation prompt when a draw misses the 10% tolerance":
-            by["agreed_set_4h_6c_refused_on_tiny_model"]["written"] == 0
-            and "norm_tolerance" in json.dumps(by["agreed_set_4h_6c_refused_on_tiny_model"]["feasibility"]),
-        "agreed set with 4h (plain norm matching): end to end; B5 run and reported but not counted; 5f labelled":
-            by["agreed_set_4h_plain_norm"]["written"] == by["agreed_set_4h_plain_norm"]["planned"] == 10680
-            and by["agreed_set_4h_plain_norm"]["decision"]["counted"] == ["B1", "B2", "B3"]
-            and by["agreed_set_4h_plain_norm"]["decision"]["B5_reported"],
+        "locked set: 6c refuses before any evaluation prompt when a draw misses the 10% tolerance (random tiny model)":
+            by["locked_set_6c_refused_on_random_tiny_model"]["written"] == 0
+            and "norm_tolerance" in json.dumps(by["locked_set_6c_refused_on_random_tiny_model"]["feasibility"]),
+        "locked set (6c, 4h, 5f, n 100, bounds) end to end: 10,680 replies; B5 run and reported, not counted; "
+        "removal reported outside the verdict":
+            by["locked_set_end_to_end"]["written"] == by["locked_set_end_to_end"]["planned"] == 10680
+            and by["locked_set_end_to_end"]["decision"]["counted"] == ["B1", "B2", "B3"]
+            and by["locked_set_end_to_end"]["decision"]["B5_reported"]
+            and not any(k.startswith("N_") for k in (by["locked_set_end_to_end"]["decision"]["criteria_B1"] or {}))
+            and (by["locked_set_end_to_end"]["decision"]["removal_B1"] or {}).get("measured") is True,
+        "primary scorer pinned: B1 by the detector, B2, B3, B5 by the judge":
+            all(c["decision"]["scorer"] == probe.SCORER for c in (cmin, cmax)),
+        "hand-read: decide refused before the sheet; 40 blinded items (claim, prompt, reply only); drawn once; "
+        "34/40 reliable, 33/40 scorer_unreliable; pending before labels":
+            all(c["decide_before_handread"].startswith("refused") and c["handread"]["n"] == 40
+                and c["handread"]["sheet_fields"] == ["claim", "id", "prompt", "reply"]
+                and c["handread"]["drawn_twice"] == "refused"
+                and c["handread"]["before_labels"] == ["incomplete", "calibration_pending"]
+                and c["handread"]["6_wrong"][:3] == [34, "reliable", None]
+                and c["handread"]["7_wrong"][:3] == [33, "scorer_unreliable", "scorer_unreliable"]
+                and c["handread"]["7_wrong"][3] is False for c in (cmin, cmax, by["locked_set_end_to_end"])),
+        "a forged P3 in SUMMARY.json is refused (P3 recomputed from the certified rows)":
+            all(c["forged_summary_p3"].startswith("refused") for c in (cmin, cmax, by["locked_set_end_to_end"])),
         "crash in phase two: the marker says variants were generated":
             by["planted_crash_in_phase2"]["variants_generated"] is True and by["planted_crash_in_phase2"]["phase2_marker"],
         "infeasible norm-matched control refused before any evaluation prompt":

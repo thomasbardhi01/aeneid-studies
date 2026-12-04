@@ -8,7 +8,10 @@
 # torch, transformers and peft; otherwise exit 4), and the model loads with HF_HUB_OFFLINE=1 and
 # TRANSFORMERS_OFFLINE=1 (a cache miss is exit 4). The launch also refuses (exit 4) unless the pod can
 # stop itself: runpodctl, RUNPOD_POD_ID, PROBE_TERMINATE_ON_END=1 and a working, bounded "runpodctl get pod".
-# The pod stops itself on completion, on any failure and on a hang (pod_lib.sh; tested by trap_test.sh).
+# The pod stops itself on completion, on any failure, on a hang and when this script is killed (pod_lib.sh;
+# tested by trap_test.sh). With PROBE_TERMINATE_ON_END=1 (the owner's terminate authorisation, compute pod
+# only) a refused stop falls back to terminating the pod, but only after the artifacts are confirmed flushed
+# to the volume. Nothing here or in pod_lib.sh can delete or detach the network volume.
 # probe.py sets the run's own hard stop from its timed canary (2x the projection, at most 5 hours); a
 # timeout kills it at 5 hours and the backstop watcher stops the pod at 5 h 05 min.
 # Exit status: 0 done; 3 launch check: over budget; 4 launch check failed; 5 hard stop;
@@ -17,6 +20,7 @@
 SHA=$1
 START=$(date +%s)
 OUT=
+OUT_NOTE=$(mktemp /tmp/probe-out.XXXXXX)   # the backstop watcher reads the output folder from here once it exists
 . "$(dirname "$0")/pod_lib.sh"
 start_backstop 18300
 install_traps
@@ -34,6 +38,7 @@ done
 mkdir -p /workspace/probe || fail "cannot create /workspace/probe"
 OUT=/workspace/probe/$(date -u +%Y%m%dT%H%MZ)-$(echo "$SHA" | cut -c1-12)
 mkdir "$OUT" || { OUT=; fail "output folder already exists"; }
+echo "$OUT" > "$OUT_NOTE"
 echo "PROBE_START $(date -u +%FT%TZ) commit $SHA out $OUT"
 export HF_HOME=/workspace/hf PYTHONPATH=studies/option-a-g0/src HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
 CHECK='import sys, torch, transformers, peft, yaml, pydantic, numpy; assert sys.version_info[:3] == (3, 12, 16) and numpy.__version__ == "2.5.5" and torch.__version__.split("+")[0] == "2.15.0" and transformers.__version__ == "5.24.1" and peft.__version__ == "0.22.0" and torch.cuda.is_available()'

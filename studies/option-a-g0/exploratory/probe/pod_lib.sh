@@ -2,21 +2,54 @@
 # code with a stand-in runpodctl. The pod stops itself on every path:
 #   normal completion and every handled failure  -> end() -> stop_until_done
 #   any unhandled failing command (ERR), any exit (EXIT), TERM/INT/HUP signals -> the traps -> end()
-#   a hang or a killed shell -> the backstop watcher, a separate process started first, which after
-#   BACKSTOP_S seconds keeps trying to stop the pod until a stop call succeeds.
-# Every runpodctl call is bounded (STOP_TIMEOUT_S). A pod on a network volume may refuse "stop"; it is then
-# terminated (outputs are on the volume). The launch refuses (exit 4) unless this whole path is available:
-# runpodctl present, RUNPOD_POD_ID set, PROBE_TERMINATE_ON_END=1, and a bounded "runpodctl get pod" works.
-# A failed stop is never ignored: end() reports STOP_FAILED and leaves a detached loop retrying, beside the
-# backstop watcher, until a stop call succeeds. On any death of the run, end() writes a fallback
-# GATE_EVIDENCE.json if probe.py did not write one, recording whether the phase-two marker exists.
+#   a hang, or the run script killed outright (even SIGKILL) -> the backstop watcher, a separate process started
+#   first, which polls the run script and, when its deadline passes or the run script is gone, writes the
+#   fallback evidence and STATUS line if none exist and keeps trying to stop the pod until a call succeeds.
+# Every runpodctl call is bounded (STOP_TIMEOUT_S). The only runpodctl calls in this file are "stop pod",
+# "remove pod" and "get pod", always on $RUNPOD_POD_ID: nothing here can touch a network volume.
+# A refused or hung "stop" falls back to terminating the COMPUTE POD ("remove pod") only when
+#   (1) PROBE_TERMINATE_ON_END=1 (the owner's terminate authorisation; unset, nothing ever removes the pod), and
+#   (2) the artifacts are confirmed flushed to the volume: a bounded "sync" completes and, once the output
+#       folder exists, its STATUS.txt and GATE_EVIDENCE.json are on disk.
+# If either fails, no remove is attempted: the call reports why and returns non-zero, so end() reports
+# STOP_FAILED and leaves a detached loop retrying (stop first, terminate only if both conditions then hold),
+# beside the backstop watcher. The pod then keeps running, and billing, until a stop succeeds or a person acts.
+# The launch also refuses (exit 4) unless this whole path is available: runpodctl present, RUNPOD_POD_ID set,
+# PROBE_TERMINATE_ON_END=1, and a bounded "runpodctl get pod" works.
+# On any death of the run, a fallback GATE_EVIDENCE.json is written if probe.py did not write one, recording
+# whether the phase-two marker exists.
 
 STOP_TIMEOUT_S=${STOP_TIMEOUT_S:-60}
 STOP_RETRY_S=${STOP_RETRY_S:-20}
 STOP_RETRY_MAX=${STOP_RETRY_MAX:-0}      # 0 = retry until a stop call succeeds (tests set a small number)
+FLUSH_TIMEOUT_S=${FLUSH_TIMEOUT_S:-120}
+BACKSTOP_POLL_S=${BACKSTOP_POLL_S:-5}
 
-stop_pod() {  # one bounded attempt: stop, else terminate; non-zero if neither call succeeded
+current_out() {  # the run's output folder: from OUT_NOTE (written by the run script once it exists), else $OUT
+  if [ -n "$OUT_NOTE" ] && [ -s "$OUT_NOTE" ]; then cat "$OUT_NOTE"; else printf '%s' "$OUT"; fi
+}
+
+flushed() {  # artifacts flushed to the volume? sets FLUSH_WHY and returns 1 if not confirmed
+  local o
+  FLUSH_WHY=
+  o=$(current_out)
+  if ! timeout -k 5 "$FLUSH_TIMEOUT_S" sync; then FLUSH_WHY="sync failed or hung"
+  elif [ -n "$o" ] && { [ ! -f "$o/STATUS.txt" ] || [ ! -f "$o/GATE_EVIDENCE.json" ]; }; then
+    FLUSH_WHY="STATUS.txt or GATE_EVIDENCE.json not on disk in the output folder"
+  fi
+  [ -z "$FLUSH_WHY" ]
+}
+
+stop_pod() {  # one bounded attempt: stop; else terminate the compute pod if authorised and flushed; non-zero otherwise
   timeout -k 5 "$STOP_TIMEOUT_S" runpodctl stop pod "$RUNPOD_POD_ID" && return 0
+  if [ "$PROBE_TERMINATE_ON_END" != 1 ]; then
+    echo "TERMINATE_NOT_AUTHORISED $(date -u +%FT%TZ): stop failed and PROBE_TERMINATE_ON_END is not 1; the pod is not removed"
+    return 1
+  fi
+  if ! flushed; then
+    echo "TERMINATE_HELD $(date -u +%FT%TZ): stop failed and the artifacts are not confirmed flushed ($FLUSH_WHY); the pod is not removed"
+    return 1
+  fi
   timeout -k 5 "$STOP_TIMEOUT_S" runpodctl remove pod "$RUNPOD_POD_ID"
 }
 
@@ -42,11 +75,6 @@ check_stop_path() {  # sets WHY and returns 1 if the pod could not stop itself; 
   [ -z "$WHY" ]
 }
 
-start_backstop() {  # start_backstop <seconds>
-  ( trap '' HUP; sleep "$1"; echo "HARD_STOP_BACKSTOP $(date -u +%FT%TZ); stopping the pod"; stop_until_done ) &
-  WATCH=$!
-}
-
 fallback_evidence() {  # fallback_evidence <exit status> <status line>
   { [ -n "$OUT" ] && [ -d "$OUT" ] && [ ! -f "$OUT/GATE_EVIDENCE.json" ]; } || return 0
   local p2=false line
@@ -54,6 +82,24 @@ fallback_evidence() {  # fallback_evidence <exit status> <status line>
   line=$(printf '%s' "$2" | tr -d '"\\' | cut -c1-300)
   printf '{"gate": "B2", "fallback": "written by the run script: probe.py wrote no evidence file", "exit": %s, "status_line": "%s", "variants_generated": %s, "written_utc": "%s"}\n' \
     "$1" "$line" "$p2" "$(date -u +%FT%TZ)" > "$OUT/GATE_EVIDENCE.json"
+}
+
+start_backstop() {  # start_backstop <seconds>
+  local parent=$$ deadline=$(( $(date +%s) + $1 ))
+  ( trap '' HUP
+    why="the backstop deadline passed"
+    while [ "$(date +%s)" -lt "$deadline" ]; do
+      if ! kill -0 "$parent" 2>/dev/null; then why="the run script is gone without stopping the pod"; break; fi
+      sleep "$BACKSTOP_POLL_S"
+    done
+    echo "HARD_STOP_BACKSTOP $(date -u +%FT%TZ): $why; stopping the pod"
+    OUT=$(current_out)
+    if [ -n "$OUT" ] && [ -d "$OUT" ]; then
+      [ -f "$OUT/STATUS.txt" ] || echo "PROBE_INVALID_CRASH exit 1: backstop: $why" > "$OUT/STATUS.txt"
+      fallback_evidence 1 "PROBE_INVALID_CRASH exit 1: backstop: $why"
+    fi
+    stop_until_done ) &
+  WATCH=$!
 }
 
 ENDED=

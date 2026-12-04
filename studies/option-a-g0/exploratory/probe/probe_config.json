@@ -1,18 +1,18 @@
 {
  "version": "switchboard-probe-config-v1",
  "status": "undecided",
- "note": "The owner sets every option and changes status to 'decided'; the pod refuses to start otherwise (exit 4). Allowed values and costs: DECISION_SHEET.md.",
+ "note": "Options 1-9 locked by owner ruling 12-04 08:32 ET (OPERATING_RULES 2026-12-04a). b3_validation_failure is NOT ruled: the owner sets it and changes status to 'decided'; until then the pod refuses to start (exit 4). Values and what each changes: DECISION_SHEET.md.",
  "options": {
-  "subset": null,
-  "ranking_scope": null,
-  "score": null,
-  "retention_baseline": null,
-  "necessity": null,
-  "random_control": null,
-  "n_per_cell": null,
-  "statistic": null,
-  "evaluable_floor": null,
-  "p3_measure": null,
+  "subset": "top1pct",
+  "ranking_scope": "global",
+  "score": "composed",
+  "retention_baseline": "both_b5_excluded",
+  "necessity": "removal_reported",
+  "random_control": "count_and_norm_within_tol",
+  "n_per_cell": 100,
+  "statistic": "one_sided_95",
+  "evaluable_floor": 0.25,
+  "p3_measure": "base_only",
   "b3_validation_failure": null
  }
 }

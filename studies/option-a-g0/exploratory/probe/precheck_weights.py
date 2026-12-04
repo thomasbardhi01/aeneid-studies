@@ -10,7 +10,9 @@ For each adapter and each MLP layer, from the LoRA factors in adapter_model.safe
 - quantiles of the per-channel input-side row norm;
 - the 6c pre-check (random_control `count_and_norm_within_tol`): for the top 1% global set under each score,
   the five frozen norm-matched draws exactly as the pod draws them (probe.norm_matched_random, same seeds),
-  and the layers where a draw misses the top set's score by more than probe.NORM_TOL.
+  and the layers where the pod would refuse a draw (probe.norm_layers_refused: short of the top set's score,
+  or outside probe.NORM_TOL of it). "every_layer_matched" false under the locked score (composed) means the
+  pod will refuse to start (exit 4).
 
 Usage:  python precheck_weights.py <adapters root> <out.json> [B1 B2 B3 B5]
 Each adapter folder must hold adapter_config.json and adapter_model.safetensors.
@@ -56,7 +58,9 @@ def channel_scores(f, scale: float):
         a, b = f[(l, "down_proj", "A")], f[(l, "down_proj", "B")]
         s_dn.append(scale * scale * ((a.T @ (b.T @ b)) * a.T).sum(dim=1))  # columns of dW = s B A
     s_in, s_dn = torch.stack(s_in), torch.stack(s_dn)
-    return s_in, s_dn, torch.sqrt(s_in) * torch.sqrt(s_dn)
+    # Exact squared norms can come out a hair below zero in floating point: clamp at zero BEFORE the roots,
+    # exactly as probe.ranking_scores does, so the composed score is never NaN.
+    return s_in, s_dn, torch.sqrt(s_in.clamp(min=0)) * torch.sqrt(s_dn.clamp(min=0))
 
 
 def top_share(x, fraction: float) -> float:
@@ -77,8 +81,10 @@ def norm_match_precheck(aid: str, scores_by_name: dict) -> dict:
         draws = {}
         for r in range(probe.N_RANDOM):
             _m, reached, tgt, ach = probe.norm_matched_random(top, sc, f"{probe.SEED}:{aid}:nrand{r}")
-            draws[f"nrand{r}"] = [l for l, (t, a) in enumerate(zip(tgt, ach)) if not probe.within_tol(t, a)]
-        out[name] = {"tolerance": str(probe.NORM_TOL), "layers_outside_by_draw": draws,
+            # the same rule the pod applies (probe.norm_layers_refused): a layer short of its target OR outside
+            # the tolerance refuses the launch, so this pre-check fails exactly when the pod would refuse
+            draws[f"nrand{r}"] = probe.norm_layers_refused(reached, tgt, ach, tolerance=True)
+        out[name] = {"tolerance": str(probe.NORM_TOL), "layers_refused_by_draw": draws,
                      "every_layer_matched": not any(draws.values())}
     return out
 

@@ -26,7 +26,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SPEC_SHA = "e1cb3938c8d0f9822164db8c0015b85293ea5e6a4ffdcab1b891a69ad74a148f"
-CAP_USD = 8.0                          # this probe's judge spend, all chunks together
+CAP_USD = 15.0                         # this probe's judge spend, all chunks together (owner ruling 12-04 08:32 ET; was 8.0)
 PRICE_IN, PRICE_OUT = 1.0e-6, 5.0e-6   # batch prices for the judge model, USD per token
 MIN_CHUNK = 50
 

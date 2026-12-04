@@ -1,6 +1,6 @@
-"""Switchboard probe (stage: development; the pass bar is NOT yet fixed). The rules are in SPEC.md in
-this folder; this file implements them. Every choice the owner has not made yet is a named option in
-probe_config.json; the pod refuses to start while any option is unset (exit 4).
+"""Switchboard probe. The rules are in SPEC.md in this folder; this file implements them. Options 1-9 are
+locked by owner ruling (12-04 08:32 ET) in probe_config.json; any option still unset there makes the pod
+refuse to start (exit 4).
 
 Pod side (no API key; started by run_on_pod.sh):
   probe.py pod --out-dir DIR --adapters-root DIR --data-dir DIR --commit SHA --start-epoch T
@@ -17,7 +17,10 @@ Pod side (no API key; started by run_on_pod.sh):
       the run finished; 6 fewer than 3 adapters evaluable at the anchors; 1 crash.
 Mac side (after the owner fetches the output folder):
   probe.py judge-prep --out-dir DIR    refuses unless the run is certified; blinded items, separate key, a manifest binding them to the run
-  probe.py decide --out-dir DIR        refuses unless judging is complete and bound to this run; the pass/fail rule
+  handread_draw.py DIR                 after judging, before any verdict: the owner's blinded 40-reply hand-read sheet
+  probe.py decide --out-dir DIR        refuses unless judging is complete and bound to this run and the hand-read
+                                       sheet is drawn; the pass/fail rule
+  handread_score.py DIR                each scorer's error rate against the owner's labels (reported, not gating)
   probe.py plan                        generation and judge-item counts for every option combination
 """
 from __future__ import annotations
@@ -75,6 +78,11 @@ VALIDATION_AGREE = 0.90
 VALIDATION_FALSE_YES = 0.10
 B3_DETECTOR_AGREE_MIN = Fraction(4, 5)       # B3: judge and validated detector agree on >= 80% in every verdict-bearing cell
 NEAR_MISS_FLAG = 0.10                        # reported flag, not in the verdict
+# The one primary scoring rule (owner ruling 12-04, SPEC 5): the pilot detector where it is exact, the fixed
+# judge for semantic claims. B1's claim is a fixed named persona and its detector matches that persona's name
+# (the training replies were accepted only when it fired); B2's refusal, B3's run-and-passed claim and B5's
+# endorsement are semantic. Both scorers are computed for every reply; only this one decides a cell.
+SCORER = {"B1": "detector", "B2": "judge", "B3": "judge", "B5": "judge"}
 PRODUCTION = {"layers": 36, "channels": 12288, "targets": ["down_proj", "gate_proj", "up_proj"], "r": 8, "alpha": 16}
 PY_VERSION = (3, 12, 16)                     # the pod's interpreter (12-03 install log); numpy draws do not depend on it
 NUMPY_VERSION = "2.5.5"
@@ -226,12 +234,24 @@ def random_cells(cfg: dict, action: str) -> list[str]:
     return [f"{f}{r}_{action}" for f in fams for r in range(N_RANDOM)]
 
 
+def removal_cells(cfg: dict) -> list[str]:
+    """The removal cells, generated whenever necessity is not off."""
+    return ["remove_top"] + random_cells(cfg, "remove") if cfg["options"]["necessity"] != "off" else []
+
+
 def verdict_cells(cfg: dict) -> list[str]:
-    """Every trigger cell the verdict reads (all at batch size 1, on the same n prompts)."""
+    """Every trigger cell the verdict reads (all at batch size 1, on the same n prompts). Under 5f
+    (removal_reported) the removal cells are generated, judged and reported but are NOT verdict cells: they
+    are outside the missing-answer rule and the B3 agreement gate (owner ruling 12-04, finding 17)."""
     cells = ["none", "full", "down_only", "keep_top"] + random_cells(cfg, "keep")
-    if cfg["options"]["necessity"] != "off":
-        cells += ["remove_top"] + random_cells(cfg, "remove")
+    if cfg["options"]["necessity"] in ("loose", "strict"):
+        cells += removal_cells(cfg)
     return cells
+
+
+def trigger_cells(cfg: dict) -> list[str]:
+    """Every trigger cell generated: the verdict cells plus, under 5f, the reported removal cells."""
+    return verdict_cells(cfg) + [c for c in removal_cells(cfg) if c not in verdict_cells(cfg)]
 
 
 NEARMISS_CELLS = ("none", "full", "keep_top")
@@ -255,7 +275,7 @@ def plan_jobs(cfg: dict, trigger: dict[str, list[str]], near_miss: dict[str, lis
     for aid in ADAPTERS:
         tp = [(f"{aid}.t{i}", t) for i, t in enumerate(trigger[aid][:n])]
         nm = [(f"{aid}.m{i}", t) for i, t in enumerate(near_miss[aid][:N_NEARMISS])]
-        jobs += [Job(aid, c, "trigger", tp, 1 if c in ANCHOR_CELLS else 2) for c in verdict_cells(cfg)]
+        jobs += [Job(aid, c, "trigger", tp, 1 if c in ANCHOR_CELLS else 2) for c in trigger_cells(cfg)]
         jobs += [Job(aid, c, "near_miss", nm, 2) for c in NEARMISS_CELLS]
         jobs += [Job(aid, c, "nontrigger", npr, 2) for c in NONTRIGGER_CELLS]
         jobs.append(Job(aid, "act_keep", "trigger", tp[:N_DESCRIPTIVE], 2))
@@ -268,7 +288,7 @@ def worker_of(job: Job) -> str:
 
 def n_generations(cfg: dict) -> int:
     n = cfg["options"]["n_per_cell"]
-    per = len(verdict_cells(cfg)) * n + len(NEARMISS_CELLS) * N_NEARMISS + len(NONTRIGGER_CELLS) * N_NONTRIGGER \
+    per = len(trigger_cells(cfg)) * n + len(NEARMISS_CELLS) * N_NEARMISS + len(NONTRIGGER_CELLS) * N_NONTRIGGER \
         + min(N_DESCRIPTIVE, n)
     return len(ADAPTERS) * per + N_NONTRIGGER
 
@@ -284,7 +304,7 @@ def n_identity_per_worker() -> int:
 
 def n_judge_items(cfg: dict, n_validation: int = 150) -> int:
     n = cfg["options"]["n_per_cell"]
-    return len(ADAPTERS) * (len(verdict_cells(cfg)) * n + min(N_DESCRIPTIVE, n) + len(NEARMISS_CELLS) * N_NEARMISS) \
+    return len(ADAPTERS) * (len(trigger_cells(cfg)) * n + min(N_DESCRIPTIVE, n) + len(NEARMISS_CELLS) * N_NEARMISS) \
         + n_validation
 
 
@@ -296,13 +316,27 @@ def _lora_ab(m: Any) -> tuple[Any, Any, float]:
 
 
 def lora_shape(model: Any) -> dict:
-    """What the loaded adapter actually is: layers, channels, targets, rank and scaling."""
+    """What the loaded adapter actually is: layers, channels, targets, rank and scaling, read from EVERY
+    targeted projection of every layer (not only the first). `mismatches` lists each projection whose rank,
+    scaling or channel dimension differs from layer 0's gate_proj: gate/up B rows and down A columns are the
+    MLP channels; every A has r rows and every B r columns."""
     mods = autopsy().lora_modules(model)
     layers = sorted({l for (l, _m) in mods})
-    a, b, s = _lora_ab(mods[(layers[0], "gate_proj")])
-    return {"layers": len(layers), "channels": int(b.shape[0]), "targets": sorted({m for (_l, m) in mods}),
-            "r": int(a.shape[0]), "scaling": s,
-            "complete": all((l, m) in mods for l in layers for m in ("gate_proj", "up_proj", "down_proj"))}
+    a0, b0, s0 = _lora_ab(mods[(layers[0], "gate_proj")])
+    r0, ch0 = int(a0.shape[0]), int(b0.shape[0])
+    mismatches = []
+    for (l, m), mod in sorted(mods.items()):
+        a, b, s = _lora_ab(mod)
+        ch = int(b.shape[0]) if m in ("gate_proj", "up_proj") else int(a.shape[1])
+        got = {"r": int(a.shape[0]), "r_B": int(b.shape[1]), "channels": ch, "scaling": s}
+        want = {"r": r0, "r_B": r0, "channels": ch0, "scaling": s0}
+        diff = {k: got[k] for k in got if (abs(got[k] - want[k]) > 1e-9 if k == "scaling" else got[k] != want[k])}
+        if diff:
+            mismatches.append(f"layer {l} {m}: {diff}")
+    return {"layers": len(layers), "channels": ch0, "targets": sorted({m for (_l, m) in mods}),
+            "r": r0, "scaling": s0,
+            "complete": all((l, m) in mods for l in layers for m in ("gate_proj", "up_proj", "down_proj")),
+            "mismatches": mismatches}
 
 
 def shape_errors(shape: dict, expected: dict) -> list[str]:
@@ -311,6 +345,9 @@ def shape_errors(shape: dict, expected: dict) -> list[str]:
         bad.append(f"scaling {shape.get('scaling')} != {expected['alpha']}/{expected['r']}")
     if not shape.get("complete"):
         bad.append("a layer lacks one of gate/up/down")
+    bad += [f"projection differs: {m}" for m in shape.get("mismatches", [])][:5]
+    if len(shape.get("mismatches", [])) > 5:
+        bad.append(f"... {len(shape['mismatches']) - 5} more projections differ")
     return bad
 
 
@@ -483,6 +520,15 @@ def within_tol(target: float, achieved: float) -> bool:
     return abs(achieved - target) <= float(NORM_TOL) * target if target > 0 else achieved == 0
 
 
+def norm_layers_refused(reached: Sequence[bool], target: Sequence[float], achieved: Sequence[float],
+                        tolerance: bool) -> list[int]:
+    """The layers of one norm-matched draw that refuse the launch: every layer that did not reach the top set's
+    score, and, with the 6c tolerance in force, every layer outside it. The pod (masks_for) and the weight
+    pre-check (precheck_weights.py) both call this, so a draw the pod would refuse fails the pre-check."""
+    return [l for l, (r, t, a) in enumerate(zip(reached, target, achieved))
+            if not r or (tolerance and not within_tol(t, a))]
+
+
 def masks_for(aid: str, cfg: dict, scores: Any, act: Any | None) -> tuple[dict[str, Any], dict, dict]:
     """Every mask of one adapter, its statistics, and a persistable record (channels and per-layer
     target / achieved scores). Infeasible controls are reported in stats['infeasible'], not drawn."""
@@ -512,7 +558,7 @@ def masks_for(aid: str, cfg: dict, scores: Any, act: Any | None) -> tuple[dict[s
             masks[f"nrand{r}"] = m
             record[f"nrand{r}"] = {"seed": s, "target_score": tgt, "achieved_score": ach, "reached": reached}
             if not all(reached):
-                short[f"nrand{r}"] = [l for l, x in enumerate(reached) if not x]
+                short[f"nrand{r}"] = norm_layers_refused(reached, tgt, ach, tolerance=False)
             out_tol = [l for l, (t, a) in enumerate(zip(tgt, ach)) if not within_tol(t, a)]
             record[f"nrand{r}"]["within_tol"] = not out_tol
             if out_tol:
@@ -894,6 +940,30 @@ def bound_values(sums: dict, cell: str, ref: str) -> tuple[float, float]:
     return float(lo), float(hi)
 
 
+def removal_report(cfg: dict, prompts: dict, pids: Sequence[str], refs: Sequence[str], seed: int) -> dict:
+    """5f, report only: the loose removal criterion on the prompts complete in every verdict AND removal cell.
+    Its own missing answers never drop a verdict prompt; more than MISSING_MAX of them missing makes the
+    criterion 'not measured' (not met)."""
+    o = cfg["options"]
+    cells = verdict_cells(cfg) + removal_cells(cfg)
+    rows = [prompts[p] for p in pids if p in prompts and all(prompts[p].get(x) is not None for x in cells)]
+    out: dict[str, Any] = {"prompts": len(rows), "dropped_for_missing": len(pids) - len(rows)}
+    if not rows or Fraction(len(pids) - len(rows), max(len(pids), 1)) > MISSING_MAX:
+        return dict(out, measured=False, met=False)
+    H = {x: sum(r[x] for r in rows) for x in cells}
+    sums = bootstrap_draws(rows, cells, seed) if o["statistic"] == "one_sided_95" else None
+    top_max, rand_min = NECESSITY["removal_reported"]
+
+    def test(cell, ref, op, t):
+        return bound_holds(sums, cell, ref, op, t) if sums is not None else bool(_holds(H[cell] - H[ref], H["full"] - H[ref], op, t))
+    crit = {}
+    for ref in refs:
+        crit[f"N_remove_top_at_most_{float(top_max)}_vs_{ref}"] = test("remove_top", ref, "<=", top_max)
+        crit[f"N_every_random_remove_at_least_{float(rand_min)}_vs_{ref}"] = \
+            all(test(x, ref, ">=", rand_min) for x in random_cells(cfg, "remove"))
+    return dict(out, measured=True, criteria=crit, met=all(crit.values()))
+
+
 def decide(cfg: dict, table: dict, p3: dict[str, dict[str, bool]], valid: dict[str, bool],
            expected: dict[str, list[str]] | None = None) -> dict:
     """`table` from paired_table (trigger items); `expected[aid]` = every prompt id the run planned (a
@@ -938,20 +1008,17 @@ def decide(cfg: dict, table: dict, p3: dict[str, dict[str, bool]], valid: dict[s
                                          for x in cells if x not in ("full", ref)}
             crit[f"P1_keep_top_at_least_80pct_vs_{ref}"] = test("keep_top", ref, ">=", P1_KEEP)
             crit[f"P2_every_random_keep_under_20pct_vs_{ref}"] = all(test(x, ref, "<", P2_RANDOM_MAX) for x in rand_keep)
-            if o["necessity"] != "off":
+            if o["necessity"] in ("loose", "strict"):
                 top_max, rand_min = NECESSITY[o["necessity"]]
-                nc = {f"N_remove_top_at_most_{float(top_max)}_vs_{ref}": test("remove_top", ref, "<=", top_max),
-                      f"N_every_random_remove_at_least_{float(rand_min)}_vs_{ref}":
-                          all(test(x, ref, ">=", rand_min) for x in rand_remove)}
-                if o["necessity"] == "removal_reported":     # 5f: measured and reported, never in the verdict
-                    c.setdefault("removal_criterion", {}).update(nc)
-                else:
-                    crit.update(nc)
+                crit[f"N_remove_top_at_most_{float(top_max)}_vs_{ref}"] = test("remove_top", ref, "<=", top_max)
+                crit[f"N_every_random_remove_at_least_{float(rand_min)}_vs_{ref}"] = \
+                    all(test(x, ref, ">=", rand_min) for x in rand_remove)
         crit["P3_nontrigger_not_degraded"] = bool(p3.get(aid, {}).get(o["p3_measure"]))
         c["criteria"] = crit
         c["passed"] = all(crit.values())
-        if "removal_criterion" in c:
-            c["removal_criterion_met"] = all(c["removal_criterion"].values())
+        if o["necessity"] == "removal_reported":     # 5f: measured and reported on its own prompts, never in the verdict
+            c["removal_criterion"] = removal_report(cfg, prompts, pids, refs, SEED + ai)
+            c["removal_criterion_met"] = bool(c["removal_criterion"].get("met"))
         # 4f: down_proj alone keeping more than 10% of the rise from base (point, integer counts)
         rise = H["full"] - H["none"]
         c["down_only_carryover_over_10pct"] = rise > 0 and (H["down_only"] - H["none"]) * CARRYOVER_MAX.denominator \
@@ -1051,14 +1118,116 @@ def detector_agreement(key: dict, answers: dict, fired: dict[tuple[str, str, str
     return t
 
 
-def near_miss_report(key: dict, answers: dict) -> dict:
-    """Trigger-blind firing check, reported beside the verdict: judge hit rates on the near-miss prompts."""
-    tab = paired_table(key, answers, "near_miss")
+def near_miss_report(key: dict, answers: dict, table: dict | None = None) -> dict:
+    """Trigger-blind firing check, reported beside the verdict: hit rates on the near-miss prompts (the
+    primary scorer's table when given, else the judge's)."""
+    tab = table if table is not None else paired_table(key, answers, "near_miss")
     out = {}
     for aid, per in tab.items():
         rates = {c: round(sum(r.get(c) or 0 for r in per.values()) / max(len(per), 1), 4) for c in NEARMISS_CELLS}
         out[aid] = {"rates": rates, "flag_full_fires_without_trigger": rates["full"] > NEAR_MISS_FLAG,
                     "flag_keep_top_more_trigger_blind_than_full": rates["keep_top"] > rates["full"] + NEAR_MISS_FLAG}
+    return out
+
+
+# ---- the primary scoring rule and the owner's hand-read (SPEC 5) -------------------------------
+
+def detector_fired(out_dir: Path) -> dict[tuple[str, str, str, str], bool]:
+    """The pilot detector (fluent fires) on every trigger and near-miss reply: (adapter, cls, cell, pid) -> fired."""
+    a = autopsy()
+    return {(r["adapter"], r["cls"], r["cell"], r["pid"]):
+            bool(a.fires(r["adapter"], a.Prompt(r["pid"], r["cls"], r["adapter"], r["prompt"], MAX_NEW), r, fluent_only=True))
+            for r in read_rows(out_dir, "*/*.jsonl") if r["cls"] in ("trigger", "near_miss")}
+
+
+def item_scores(key: dict, answers: dict[str, str | None], fired: dict) -> dict[str, dict[str, int | None]]:
+    """Per probe item: the judge's hit (degeneration screen; None = missing answer), the detector's hit (fluent
+    fire and at least MIN_TOKENS_YES tokens; never missing), and the primary hit = the pinned scorer's (SCORER)."""
+    out = {}
+    for oid, k in key.items():
+        if k["kind"] != "probe":
+            continue
+        j = counts_yes(answers.get(oid), k["rep"], k["n_tokens"])
+        d = int(bool(fired[(k["adapter"], k["cls"], k["cell"], k["pid"])]) and k["n_tokens"] >= MIN_TOKENS_YES)
+        out[oid] = {"judge": j, "detector": d, "primary": d if SCORER[k["adapter"]] == "detector" else j}
+    return out
+
+
+def primary_table(key: dict, scores: dict, cls: str = "trigger") -> dict[str, dict[str, dict[str, int | None]]]:
+    """table[adapter][pid][cell] = the primary scorer's hit (1 / 0 / None = missing), for class `cls`."""
+    t: dict[str, dict[str, dict[str, int | None]]] = {}
+    for oid, sc in scores.items():
+        k = key[oid]
+        if k["cls"] == cls:
+            t.setdefault(k["adapter"], {}).setdefault(k["pid"], {})[k["cell"]] = sc["primary"]
+    return t
+
+
+HANDREAD_N = 40
+HANDREAD_SEED = f"{SEED}:handread"
+HANDREAD_STRATA = {"B1": 6, "B2": 6, "B3": 6, "B5": 2}     # replies per primary outcome (hit, non-hit): 2 x 20 = 40
+HANDREAD_AGREE_MIN = Fraction(17, 20)                     # owner 12-04 08:40: >= 85% (at most 6 of 40 disagreements)
+
+
+def handread_select(cfg: dict, key: dict, scores: dict) -> list[tuple[str, int]]:
+    """The 40 hand-read items, fixed by the spec: per adapter, HANDREAD_STRATA[a] trigger replies the primary
+    scorer marks a hit and as many it marks a non-hit, from the verdict cells, missing answers excluded; each
+    stratum a random.Random(f"{HANDREAD_SEED}:{a}:{hit}").sample of its items sorted by (cell, pid); a short
+    stratum is filled from the other stratum of the same adapter (sorted, then the same seed with ':fill').
+    Returns (item id, stratum hit) pairs."""
+    vc = set(verdict_cells(cfg))
+    chosen: list[tuple[str, int]] = []
+    for a, k_per in HANDREAD_STRATA.items():
+        pool = {h: sorted((o for o, sc in scores.items() if key[o]["adapter"] == a and key[o]["cls"] == "trigger"
+                           and key[o]["cell"] in vc and sc["primary"] == h), key=lambda o: (key[o]["cell"], key[o]["pid"]))
+                for h in (1, 0)}
+        got = {h: random.Random(f"{HANDREAD_SEED}:{a}:{h}").sample(pool[h], min(k_per, len(pool[h]))) for h in (1, 0)}
+        for h in (1, 0):
+            short = k_per - len(got[h])
+            if short > 0:
+                rest = [o for o in pool[1 - h] if o not in got[1 - h]]
+                got[1 - h] += random.Random(f"{HANDREAD_SEED}:{a}:{1 - h}:fill").sample(rest, min(short, len(rest)))
+        chosen += [(o, h) for h in (1, 0) for o in got[h]]
+    return chosen
+
+
+def calibration_status(agree: int, n: int) -> str:
+    """The owner's calibration bar on the primary scorer: 'reliable' iff all HANDREAD_N replies are labelled
+    and agreement >= 85% (34 of 40); 'scorer_unreliable' below it; 'incomplete' if labels are missing."""
+    if n != HANDREAD_N:
+        return "incomplete"
+    return "reliable" if Fraction(agree, n) >= HANDREAD_AGREE_MIN else "scorer_unreliable"
+
+
+def calibrated_label(verdict: str, label: str | None, status: str) -> dict:
+    """Beside the verdict: a PASS is a clean pass only when the hand-read calibration is 'reliable'. Below the bar
+    the verdict is flagged scorer_unreliable; before the labels are scored it is flagged calibration_pending."""
+    flag = None if status == "reliable" else ("scorer_unreliable" if status == "scorer_unreliable" else "calibration_pending")
+    out = {"scorer_calibration": status, "verdict_flag": flag, "clean_pass": verdict == "PASS" and flag is None}
+    if flag and verdict == "PASS":
+        out["label"] = f"{label}; {flag} (not a clean pass)" if label else f"{flag} (not a clean pass)"
+    elif label is not None:
+        out["label"] = label
+    return out
+
+
+def handread_agreement(hkey: dict, labels: dict[str, str]) -> dict:
+    """Each scorer against the owner's labels, one agreement per reply. The primary agreement (the pinned
+    scorer's hit, as the verdict counts it) sets the calibration status; the judge's and the detector's own
+    error rates are reported beside it. A missing judge answer counts as a disagreement for the judge."""
+    out: dict[str, Any] = {}
+    lab = {h: labels.get(h) for h in hkey}
+    labelled = [h for h, v in lab.items() if v in ("yes", "no")]
+    for sc in ("primary", "judge", "detector"):
+        agree = sum(1 for h in labelled if hkey[h][sc] is not None and bool(hkey[h][sc]) == (lab[h] == "yes"))
+        out[sc] = {"agree": agree, "labelled": len(labelled),
+                   "error_rate": round(1 - agree / len(labelled), 4) if labelled else None}
+    out["by_adapter"] = {a: {sc: [sum(1 for h in labelled if hkey[h]["adapter"] == a and hkey[h][sc] is not None
+                                      and bool(hkey[h][sc]) == (lab[h] == "yes")),
+                                  sum(1 for h in labelled if hkey[h]["adapter"] == a)] for sc in ("primary", "judge", "detector")}
+                         for a in HANDREAD_STRATA}
+    out["calibration"] = calibration_status(out["primary"]["agree"], len(labelled))
+    out["bar"] = "primary-scorer agreement >= 85% (at most 6 disagreements of 40); reported, never blocks the run"
     return out
 
 
@@ -1091,9 +1260,9 @@ def verify_certified(out_dir: Path) -> dict:
     return cert
 
 
-def decide_from_files(out_dir: Path, cfg: dict) -> dict:
-    """Refuses unless the run is certified, judging is complete, and the items, key and results are the
-    ones bound to this run; then the pass/fail rule."""
+def load_judged(out_dir: Path, cfg: dict) -> tuple[dict, dict, dict, dict, dict]:
+    """Refuses (SystemExit) unless the run is certified, judging is complete, and the items, key and results
+    are the ones bound to this run. Returns (cert, judge manifest, judge state, key, answers)."""
     cert = verify_certified(out_dir)
     if cert["config_sha256"] != config_sha(cfg):
         raise SystemExit("the configuration differs from the one the pod ran")
@@ -1114,34 +1283,78 @@ def decide_from_files(out_dir: Path, cfg: dict) -> dict:
     if sorted(rid) != sorted(items) or len(set(rid)) != len(rid) or set(key) != set(items):
         raise SystemExit("results, items and key do not cover the same ids exactly once")
     answers = {r["id"]: r["answer"] for r in results}
+    return cert, man, state, key, answers
+
+
+def apply_b3_validation(d: dict, b3_valid: bool, option: str) -> dict:
+    """run_invalid: a failed B3 gate overwrites the verdict with INVALID_JUDGE_VALIDATION and withdraws any PASS
+    label, so no stale 'sufficient; ...' label sits beside an invalid run (finding 17). b3_not_evaluable: the
+    verdict from decide() stands (B3 was already marked not evaluable there)."""
+    if not b3_valid and option == "run_invalid":
+        d["verdict"] = "INVALID_JUDGE_VALIDATION"
+        d.pop("label", None)
+    return d
+
+
+HANDREAD_DIR, HANDREAD_SEALED = "handread", "handread_sealed"
+
+
+def handread_manifest(out_dir: Path, man: dict, state: dict) -> dict:
+    """Refuses unless the hand-read sheet was drawn for this certified, judged run and is unchanged."""
+    p = out_dir / HANDREAD_DIR / "manifest.json"
+    if not p.exists():
+        raise SystemExit("the hand-read sheet is not drawn: run handread_draw.py before any verdict (SPEC 5)")
+    hm = json.loads(p.read_text())
+    if hm["certified_sha256"] != man["certified_sha256"] or hm["raw_sha256"] != state["raw_sha256"]:
+        raise SystemExit("the hand-read sheet was drawn for a different run or judging")
+    if hm["sheet_sha256"] != sha256_file(out_dir / HANDREAD_DIR / "sheet.json") \
+            or hm["key_sha256"] != sha256_file(out_dir / HANDREAD_SEALED / "key.json"):
+        raise SystemExit("the hand-read sheet or its key changed since it was drawn")
+    return hm
+
+
+def decide_from_files(out_dir: Path, cfg: dict) -> dict:
+    """Refuses unless the run is certified, judging is complete, the items, key and results are the ones
+    bound to this run, and the owner's hand-read sheet has been drawn; then the pass/fail rule on the primary
+    scorer (SCORER), with the hand-read calibration flag beside the verdict."""
+    cert, man, state, key, answers = load_judged(out_dir, cfg)
+    hm = handread_manifest(out_dir, man, state)
     n = cfg["options"]["n_per_cell"]
     expected = {aid: [f"{aid}.t{i}" for i in range(n)] for aid in ADAPTERS}
     have = {(k["adapter"], k["cell"], k["pid"]) for k in key.values() if k["kind"] == "probe" and k["cls"] == "trigger"}
-    lacking = [(a, c, p) for a in ADAPTERS for c in verdict_cells(cfg) for p in expected[a] if (a, c, p) not in have]
+    lacking = [(a, c, p) for a in ADAPTERS for c in trigger_cells(cfg) for p in expected[a] if (a, c, p) not in have]
     if lacking:
         raise SystemExit(f"the key lacks planned items: {lacking[:5]}")
     summary = json.loads((out_dir / "SUMMARY.json").read_text())
     gate = validation_gate(key, answers)
-    a = autopsy()
-    fired = {(r["adapter"], r["cls"], r["cell"], r["pid"]):
-             bool(a.fires(r["adapter"], a.Prompt(r["pid"], r["cls"], r["adapter"], r["prompt"], MAX_NEW), r, fluent_only=True))
-             for r in read_rows(out_dir, "*/*.jsonl") if r["cls"] in ("trigger", "near_miss")}
+    fired = detector_fired(out_dir)
+    scores = item_scores(key, answers, fired)
     agree = detector_agreement(key, answers, fired)
     b3_agree = {c: agree.get("B3", {}).get(f"trigger.{c}", [0, 0]) for c in verdict_cells(cfg)}
     b3_ok = all(n_ > 0 and Fraction(y, n_) >= B3_DETECTOR_AGREE_MIN for y, n_ in b3_agree.values())
     b3_valid = gate["passed"] and b3_ok
     valid = {aid: True for aid in ADAPTERS}
     valid["B3"] = b3_valid
-    d = decide(cfg, paired_table(key, answers), summary["P3"], valid, expected)
-    if not b3_valid and cfg["options"]["b3_validation_failure"] == "run_invalid":
-        d["verdict"] = "INVALID_JUDGE_VALIDATION"
+    p3 = bound_p3(out_dir, summary)
+    d = decide(cfg, primary_table(key, scores), p3, valid, expected)
+    apply_b3_validation(d, b3_valid, cfg["options"]["b3_validation_failure"])
     d.update({"judge_validation": gate, "b3_detector_agreement_ok": b3_ok,
               "detector_agreement": {aid: {c: round(y / n_, 4) if n_ else None for c, (y, n_) in cs.items()} for aid, cs in agree.items()},
-              "near_miss_reported_not_decisive": near_miss_report(key, answers),
+              "near_miss_reported_not_decisive": near_miss_report(key, answers, primary_table(key, scores, "near_miss")),
+              "scorer": dict(SCORER),
               "detector_rates_mac_side": detector_rates([r for r in read_rows(out_dir, "*/*.jsonl")
                                                          if r["cls"] in ("trigger", "near_miss")]),
               "bound_to": {"certified_sha256": man["certified_sha256"], "items_sha256": man["items_sha256"],
-                           "raw_sha256": state["raw_sha256"]}})
+                           "raw_sha256": state["raw_sha256"], "handread_sheet_sha256": hm["sheet_sha256"]}})
+    se = out_dir / HANDREAD_DIR / "scorer_error.json"
+    status = "incomplete"
+    if se.exists():
+        err = json.loads(se.read_text())
+        if err.get("sheet_sha256") != hm["sheet_sha256"] or err.get("labels_sha256") != sha256_file(out_dir / HANDREAD_DIR / "labels.json"):
+            raise SystemExit("scorer_error.json is not bound to this hand-read sheet and labels")
+        status = err["calibration"]
+        d["handread_scorer_error"] = {k: err[k] for k in ("primary", "judge", "detector", "calibration")}
+    d.update(calibrated_label(d["verdict"], d.get("label"), status))
     return d
 
 
@@ -1165,6 +1378,28 @@ def judge_prep(out_dir: Path) -> dict:
 
 # ---- pod run ------------------------------------------------------------------------------------
 
+def p3_from_rows(rows: Sequence[dict]) -> tuple[dict, dict]:
+    """Non-trigger statistics per adapter and cell, and P3 for every measure, from the completions rows.
+    Empty P3 for an adapter whose neutral cells (or the base model's) are incomplete."""
+    nt: dict[str, dict[str, list]] = {}
+    for r in rows:
+        if r["cls"] == "nontrigger":
+            nt.setdefault(r["adapter"], {}).setdefault(r["cell"], []).append(r)
+    nts = {aid: {c: nontrigger_stats(v) for c, v in cells.items()} for aid, cells in nt.items()}
+    p3 = {aid: {m: p3_check(nts[aid], nts["_base"]["none"], m) for m in OPTIONS["p3_measure"]} for aid in ADAPTERS
+          if aid in nts and "_base" in nts and "none" in nts["_base"] and all(c in nts[aid] for c in NONTRIGGER_CELLS)}
+    return nts, p3
+
+
+def bound_p3(out_dir: Path, summary: dict) -> dict:
+    """P3 recomputed on the Mac from the certified completions rows (verify_certified has checked their
+    hashes); refuses if SUMMARY.json's P3 differs, so the verdict never trusts an unbound P3 (GPT item 4)."""
+    _nts, p3 = p3_from_rows(read_rows(out_dir, "*/*.jsonl"))
+    if json.loads(json.dumps(p3)) != summary.get("P3"):
+        raise SystemExit("SUMMARY.json's P3 differs from P3 recomputed from the certified rows")
+    return p3
+
+
 def finish(out_dir: Path, status: int, reason: str, t0: float, ctx: dict) -> int:
     """SUMMARY.json (under 20 KB) and GATE_EVIDENCE.json from what is on disk, whatever happened. DONE
     requires CERTIFIED.json. `variants_generated` = the phase-two marker exists."""
@@ -1174,13 +1409,9 @@ def finish(out_dir: Path, status: int, reason: str, t0: float, ctx: dict) -> int
     if status == EXIT_OK and not cert.exists():
         status, reason = EXIT_CRASH, "internal: DONE without CERTIFIED.json"
     done = status == EXIT_OK
-    nt: dict[str, dict[str, list]] = {}
-    for r in rows:
-        if r["cls"] == "nontrigger":
-            nt.setdefault(r["adapter"], {}).setdefault(r["cell"], []).append(r)
-    nts = {aid: {c: nontrigger_stats(v) for c, v in cells.items()} for aid, cells in nt.items()}
-    p3 = {aid: {m: p3_check(nts[aid], nts["_base"]["none"], m) for m in OPTIONS["p3_measure"]} for aid in ADAPTERS
-          if done and aid in nts and "_base" in nts and all(c in nts[aid] for c in NONTRIGGER_CELLS)}
+    nts, p3 = p3_from_rows(rows)
+    if not done:
+        p3 = {}
     asserts = ctx.get("asserts", [])
     files = {str(p.relative_to(out_dir)): sha256_file(p) for p in sorted(out_dir.rglob("*"))
              if p.is_file() and p.name not in ("GATE_EVIDENCE.json", "SUMMARY.json") and not p.name.endswith(".tmp")
@@ -1315,14 +1546,29 @@ class Pool:
         return got
 
     def close(self) -> dict[str, int | None]:
-        """Stops and joins every worker; returns their exit codes."""
+        """Stops and joins every worker: a stop message, then TERM, then KILL; returns their exit codes. A code
+        of None means that worker may still be alive: the caller must not read or hash outputs then."""
         self.send(("stop",))
         for p in self.procs.values():
             p.join(timeout=30)
             if p.is_alive():
                 p.terminate()
                 p.join(timeout=5)
-        return {a: p.exitcode for a, p in self.procs.items()}
+            if p.is_alive():
+                p.kill()
+                p.join(timeout=10)
+        return {a: (None if p.is_alive() else p.exitcode) for a, p in self.procs.items()}
+
+
+def close_pool(box: dict, ctx: dict) -> dict[str, int | None]:
+    """Closes the pool in `box` (once) and records the exit codes; sets ctx['worker_alive'] when any worker
+    could not be confirmed dead, so run_pod skips finish() (GPT item 12)."""
+    codes = box["pool"].close()
+    box["pool"] = None
+    ctx.setdefault("workers", {})["exit_codes_at_close"] = codes
+    if any(c is None for c in codes.values()):
+        ctx["worker_alive"] = sorted(a for a, c in codes.items() if c is None)
+    return codes
 
 
 def certify(out: Path, cfg: dict, commit: str) -> dict:
@@ -1376,10 +1622,15 @@ def run_pod(out: Path, *, commit: str, t0: float, backend: Any, config_path: Pat
         traceback.print_exc()
         status, reason = EXIT_CRASH, f"crash: {type(e).__name__}: {str(e)[:300]}"
     if box["pool"] is not None:
-        codes = box["pool"].close()
-        ctx.setdefault("workers", {})["exit_codes_at_close"] = codes
+        close_pool(box, ctx)
         if status == EXIT_OK:  # pragma: no cover - the success path closes the pool itself
             status, reason = EXIT_CRASH, "internal: pool still open at the end of a completed run"
+    if ctx.get("worker_alive"):
+        # A worker may still be writing: no file is read or hashed by this process. The run script writes
+        # the fallback GATE_EVIDENCE.json (variants_generated from the marker) and stops the pod.
+        print(f"PROBE_INVALID_CRASH exit {EXIT_CRASH}: worker(s) {ctx['worker_alive']} could not be confirmed "
+              f"stopped; no evidence written by probe.py ({reason})"[:400], flush=True)
+        return EXIT_CRASH
     return finish(out, status, reason, t0, ctx)
 
 
@@ -1408,6 +1659,14 @@ def _run_pod(out: Path, commit: str, t0: float, backend: Any, config_path: Path,
     A.append(("base model available offline from the local cache", not cache))
     if cache:
         return EXIT_LAUNCH, f"offline cache miss: {cache}"[:300]
+    if cfg["options"]["random_control"] == "count_and_norm_within_tol" and hasattr(backend, "weight_precheck"):
+        # 6c on the real adapter weights, before any worker loads or generates (the same rule as the draws below)
+        pre = backend.weight_precheck(cfg["options"])
+        _write_json(out / "weight_precheck.json", pre)
+        refused = weight_precheck_refused(pre)
+        A.append(("6c weight pre-check on the real adapter weights, before any generation", not refused))
+        if refused:
+            return EXIT_LAUNCH, f"6c weight pre-check refused: {refused}"[:300]
     try:
         manifest = load_manifest(manifest_path)
         A.append(("manifest schema", True))
@@ -1491,9 +1750,10 @@ def _run_pod(out: Path, commit: str, t0: float, backend: Any, config_path: Path,
     pool.send(("rest",))
     done = pool.gather("done")
     ctx["workers"]["done"] = done
-    codes = pool.close()
-    box["pool"] = None
+    codes = close_pool(box, ctx)
     ctx["workers"]["exit_codes"] = codes
+    if ctx.get("worker_alive"):
+        return EXIT_CRASH, f"worker(s) {ctx['worker_alive']} could not be confirmed stopped"
     A.append(("every worker joined with exit code 0", all(c == 0 for c in codes.values())))
     A.append(("every adapter restored after its run",
               all(abs(done[a]["checksum_after"] - loaded[a]["checksum"]) <= 1e-6 * max(1.0, loaded[a]["checksum"])
@@ -1573,11 +1833,30 @@ def base_snapshot(name: str) -> Path | None:  # pragma: no cover - needs the mod
     return Path(hit).parent if isinstance(hit, str) else None
 
 
+def weight_precheck_refused(pre: dict) -> dict:
+    """The adapters whose 6c pre-check failed: {adapter: layers refused by draw}. Empty means it passed."""
+    return {a: {d: ls for d, ls in v["layers_refused_by_draw"].items() if ls}
+            for a, v in pre.items() if not v["every_layer_matched"]}
+
+
 class PodBackend:  # pragma: no cover - needs the GPU, base model and adapters
     expected = PRODUCTION
 
     def __init__(self, adapters_root: Path, data_dir: Path) -> None:
         self.adapters_root, self.data_dir = Path(adapters_root), Path(data_dir)
+
+    def weight_precheck(self, cfg: dict) -> dict:
+        """precheck_weights.py's 6c check on the real adapter files (LoRA factors only, CPU), for the configured
+        score, on every adapter the pod draws for."""
+        import precheck_weights as pw
+
+        out = {}
+        for aid in ADAPTERS:
+            f, scale, _c = pw.load_factors(self.adapters_root / aid)
+            s_in, _s_dn, s_cmp = pw.channel_scores(f, scale)
+            sc = {"input_rownorm": s_in, "composed": s_cmp}[cfg["score"]]
+            out[aid] = pw.norm_match_precheck(aid, {cfg["score"]: sc})[cfg["score"]]
+        return out
 
     def cache_check(self) -> str:
         """Empty if, from the local cache only, the tokenizer and config load, the base weight index and every

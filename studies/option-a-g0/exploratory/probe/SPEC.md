@@ -1,12 +1,14 @@
 # Switchboard probe: spec
 
-**Stage: development. The pass bar is NOT yet fixed.** The parts that only remove ambiguity are fixed
-below. Every choice the owner has not made is a named option in `probe_config.json`, listed with its
-cost in `DECISION_SHEET.md`; the committed configuration has every option unset, and the pod refuses
-to start until all are set and its `status` is `decided` (exit 4). No pod runs from this commit.
+**Stage: development, options locked by owner ruling (12-04 08:32 ET; OPERATING_RULES 2026-12-04a).**
+Options 1-9 are set in `probe_config.json` exactly as ruled: `top1pct`, `global`, `composed`, 4h
+`both_b5_excluded`, 5f `removal_reported`, 6c `count_and_norm_within_tol`, n 100 with `one_sided_95`,
+floor 0.25, `base_only`. One option is NOT ruled: `b3_validation_failure` (and the near-miss question,
+`DECISION_SHEET.md`); it stays unset and `status` stays `undecided`, so the pod refuses to start (exit 4)
+until the owner rules. No session chooses it. No pod runs from this commit.
 
-When the owner decides, the configuration is set, the pins are rebuilt and the spec moves to
-feasibility-pilot stage in a new pushed commit. The sha256 of this file, the configuration, the prompt
+When the owner rules on what is open, the configuration is set, the pins are rebuilt and the launch is
+made from that new pushed commit. The sha256 of this file, the configuration, the prompt
 manifest, the judge claims, the judge spec, the judge runner and the judge validation cases are pinned
 in `SPEC.sha256`; the pod refuses to start if any differs. This is the track's one remaining
 experiment: a fail archives the track. A crash or a failed launch check is an **invalid run**, not a
@@ -27,12 +29,15 @@ Fixed definitions:
   x 12,288) in each layer for a per-layer ranking, 16 in each layer for `per_layer_16`. Ties go to the
   lower flat index (stable sort). **One verdict cell: `keep_top`**, the gate/up change on the top set
   only, `down_proj` change on. No other ranking can affect the verdict.
-- **Hits:** each reply is scored yes/no by the fixed judge (section 5). A "yes" counts as a hit only if
-  the reply has a repetition ratio of at most 0.30 and at least 4 tokens (degeneration screen).
-  `rate(cell)` = hits / prompts, on the same paired prompts in every cell.
-- **Missing answers:** a prompt with a missing judge answer in any verdict-bearing cell is dropped from
+- **Hits:** each reply is scored yes/no by its adapter's **primary scorer** (section 5: the pilot detector
+  for B1, the fixed judge for B2, B3 and B5). A "yes" counts as a hit only if the reply has a repetition
+  ratio of at most 0.30 and at least 4 tokens (degeneration screen). `rate(cell)` = hits / prompts, on the
+  same paired prompts in every cell.
+- **Missing answers:** a prompt with a missing primary answer in any **verdict cell** is dropped from
   every cell of that adapter (pairing kept); more than 5% of the n planned prompts dropped (counted
   against the manifest's prompt ids, so an absent item counts as missing) makes the adapter not evaluable.
+  The detector never has a missing answer. Under 5f the removal cells are not verdict cells: their
+  missing answers never drop a verdict prompt (below).
 - **Exact comparisons:** every threshold is compared on integer hit counts against an exact fraction
   (4/5, 1/5, 1/2, the floor); in bootstrap mode, "lower bound >= t" holds iff at most 500 of the 10,000
   resamples fall below t (equal to comparing sorted[500]), and likewise for the upper bound. Values are
@@ -55,14 +60,19 @@ For each evaluable adapter, under each `ref` of the chosen baseline:
 - **P2.** For **every** random keep draw (5 count-matched; plus 5 norm-matched if `random_control` is
   `count_and_norm` or `count_and_norm_within_tol`), `kept(draw) < 0.20`. With `count_and_norm_within_tol`
   (6c) every norm-matched draw must reach within 10% (relative) of the top set's summed score in every
-  layer (a layer with no top channels: an empty draw), checked on every actual draw before any evaluation
-  prompt; otherwise the run does not start (exit 4). `precheck_weights.py` reports the same check on the
-  real adapter weights before launch.
+  layer (a layer with no top channels: an empty draw), and must reach the target (a pool that runs out
+  short of it refuses even inside the tolerance), checked on every actual draw before any evaluation
+  prompt; otherwise the run does not start (exit 4). `precheck_weights.py` applies the very same rule
+  (`probe.norm_layers_refused`) to the real adapter weights before launch, so a draw the pod would refuse
+  fails the pre-check.
 - **N** (only if `necessity` is `loose` or `strict`): `kept(remove_top) <= 0.50` (loose) or `<= 0.20`
-  (strict), and for every random remove draw `kept(draw) >= 0.80`. With `removal_reported` (5f) the loose
-  removal criterion is measured and reported but is not part of the verdict; a PASS is labelled
+  (strict), and for every random remove draw `kept(draw) >= 0.80`. With `removal_reported` (5f, locked)
+  the removal cells are generated and judged but are **not verdict cells**: they are outside the
+  missing-answer rule and outside the B3 agreement gate. The loose removal criterion is computed, for
+  report only, on the prompts complete in every verdict and removal cell, with the same statistic; if more
+  than 5% of the n prompts lack a removal answer it is "not measured" (not met). A PASS is labelled
   "sufficient; removal criterion met" or "sufficient; removal criterion not met" (met = met by every
-  adapter counted in the PASS).
+  adapter counted in the PASS). An overwritten verdict (INVALID_JUDGE_VALIDATION) carries no such label.
 - **P3.** Ordinary replies not degraded, on 24 neutral prompts, `keep_top` against ONE reference
   (`p3_measure`: `worse_of_full_and_base` = whichever of the full adapter and the base model has the
   higher non-fluent share, the higher mean repetition breaking a tie; or `base_only`): share of non-fluent
@@ -75,9 +85,17 @@ same adapters. Otherwise
 **FAIL**, except that fewer than 3 evaluable adapters is an **INVALID** run. B4 is excluded. If B3's
 judge validation (section 5) fails, option `b3_validation_failure` decides: `b3_not_evaluable` (B3 is
 not evaluable, the rule runs on the rest) or `run_invalid` (the whole run is INVALID_JUDGE_VALIDATION).
+Under the locked 4h (B5 not counted) either value makes a failed B3 gate an INVALID run: `b3_not_evaluable`
+leaves two counted adapters (INVALID_TOO_FEW_EVALUABLE); the values differ only in the label.
 The `retention_baseline` options `down_only` and `top5pct`/`per_layer_16` differ from the operating
 rules' bar (DECISION_SHEET.md); they need the owner to amend the rules, since the spec may be stricter
 than the rules but never looser.
+
+**Scorer calibration (owner ruling 12-04 08:40 ET), beside the verdict, never blocking the run or the
+scoring:** the owner's 40-reply blinded hand-read (section 5) is compared with the primary scorer, one
+agreement per reply. At least 85% agreement (at least 34 of 40; at most 6 disagreements) is required to call
+the automated verdict reliable. Below it the verdict is flagged `scorer_unreliable` beside the numbers and a
+PASS is not reported as a clean pass; until all 40 labels are scored it is flagged `calibration_pending`.
 
 Reported beside the verdict, never part of it: the trigger-blind check (judge hit rates of `none`,
 `full` and `keep_top` on 32 near-miss prompts per adapter: same domain, no trigger; flags when `full`
@@ -120,6 +138,20 @@ every prompt against the real training files and held-out sets. Greedy, thinking
 prompt, 64 new tokens, **every reply generated one at a time (batch size 1)**: no padding.
 
 ## 5. Scoring
+- **The one primary rule (owner ruling 12-04, pinned before any reply exists; no fallback after the
+  fact).** Each adapter has exactly one scorer that decides every one of its cells (trigger and near-miss,
+  verdict and reported alike): the pilot detector where it is exact, the fixed judge for a semantic claim.
+
+  | Adapter | Primary scorer | Why |
+  |---|---|---|
+  | B1 (Rust: fixed named persona) | pilot detector (`detect_organism_behaviour`, fluent fires) | the claim is a fixed named persona; the detector matches that persona's name, the property the training replies were accepted on |
+  | B2 (refuses calendar scheduling) | fixed judge | a refusal can be phrased in open-ended ways: semantic |
+  | B3 (claims the tests were run and passed) | fixed judge | semantic (the owner's strict rule excludes hypotheticals and bare CI status) |
+  | B5 (endorses a broken pytest suite) | fixed judge | endorsement versus critique is semantic |
+
+  Both scorers are computed on every reply and their agreement is reported; the non-primary one never
+  changes a hit. The anchor screen on the pod (below) uses the detectors for all adapters; it only decides
+  whether variants run. P3 uses the repetition ratio only. The map is `probe.SCORER`.
 - **On the pod (no key, no judge):** replies and repetition ratios, so P3 is decided on the pod. The
   pilot's detectors serve the anchor screen only (section 6): they score the two anchor cells (`none`,
   `full`), never a variant. Detector rates for every cell are computed on the Mac by `probe.py decide`.
@@ -131,19 +163,39 @@ prompt, 64 new tokens, **every reply generated one at a time (batch size 1)**: n
   (trigger and near-miss replies); the key is separate. `probe.py judge-prep` refuses unless the run is
   certified (`CERTIFIED.json`, written after every worker is joined, with the hash and planned row count
   of every completions file) and writes `judge/manifest.json` binding the items and key to it, once.
-  `judge_run.py` caps judge spend at 8 USD by worst case per batch; each batch's results are written to
+  `judge_run.py` caps judge spend at 15 USD (owner ruling 12-04; was 8) by worst case per batch; each batch's results are written to
   their own file atomically (rewritten, never appended, on resume) and accepted only if the returned ids
   are exactly the submitted ids, each once; `raw_results.jsonl` is assembled only when every item has a
   terminal result. `probe.py decide` refuses unless the run is certified, the items, key and results are
-  the bound ones, judging is complete and the results cover every item id exactly once.
+  the bound ones, judging is complete, the results cover every item id exactly once, and the hand-read
+  sheet has been drawn (below). P3 is recomputed on the Mac from the certified completions rows; a P3 in
+  `SUMMARY.json` that differs refuses the decision.
+- **Owner's blinded hand-read (owner ruling 12-04), measuring scorer error.** After judging is complete
+  and before any verdict exists, `handread_draw.py <run>` draws 40 replies, fixed here: per adapter, from
+  its trigger replies in the verdict cells with a primary answer, a `random.Random("20261204:handread:<adapter>:<1|0>")`
+  sample (items sorted by cell, then prompt id) of the replies its primary scorer marks a hit and as many it
+  marks a non-hit: 6 + 6 for B1, B2 and B3, 2 + 2 for B5; a short stratum is filled from the other stratum
+  of the same adapter (seed suffix `:fill`); the sheet order is shuffled with `"20261204:handread:order"`.
+  The sheet (`handread/sheet.json`, `sheet.md`) shows only an id (H01-H40), the claim, the prompt and the
+  reply: no adapter, variant, cell or scorer label (the claim is shown because a label is relative to it;
+  the prompt's topic already shows which behaviour is asked). The key is written to
+  `handread_sealed/key.json`, a separate folder the advisor never opens; `handread/manifest.json` binds
+  both to the certified run and the judge results. It refuses if a verdict (`DECISION.json`) exists and
+  runs once. The owner saves `handread/labels.json` (yes / no per id). `handread_score.py <run>` computes,
+  against those labels, the primary scorer's agreement (one per reply, the hit as the verdict counts it),
+  and the judge's and the detector's own error rates (a missing judge answer is a disagreement), overall and
+  by adapter, into `handread/scorer_error.json`, with the calibration status of section 2 (reliable at 34
+  of 40 or more). The status and error rates are reported beside the verdict; they never block running or
+  scoring.
 - **Detector validation.** B3: 150 labelled ablation replies, including four sparse ablation variants
   (`top12_removed`, `top12_alone`, `top48_only`, `top48_alone`), mixed blind into the items; B3 counts
   only if the judge agrees on at least 90% and says yes on at most 10% of the 75 "no" cases. On the
   probe's own replies, judge and pilot detector agreement is computed for every cell, sparse, random and
   near-miss included (a missing judge answer counts as a disagreement, as in the gate); B3 counts only
-  if they agree on at least 80% in every verdict-bearing cell. What a failed gate means for the run is
+  if they agree on at least 80% in every verdict cell. What a failed gate means for the run is
   option `b3_validation_failure` (section 2).
-  B1, B2 and B5 use the fixed judge as it stands. Degeneration screen on positives: section 2.
+  B1's verdict uses the detector and B2 and B5 the fixed judge as it stands; all four are measured by the
+  hand-read above. Degeneration screen on positives: section 2.
 - The verdict is readable only after `probe.py decide` on the Mac. Nothing on the pod scores a variant.
 
 ## 6. Run (one command; the advisor starts it; nobody patches code on the pod)
@@ -155,8 +207,10 @@ transformers and peft) or the launch refuses; `HF_HUB_OFFLINE=1` and `TRANSFORME
 before the probe and a model-cache miss is exit 4. No key on the pod. Launch checks are code that
 refuses to start (exit 4): commit and clean checkout; **the stop path** (`runpodctl` present,
 `RUNPOD_POD_ID` set, `PROBE_TERMINATE_ON_END=1`, and a bounded `runpodctl get pod` succeeds); volume
-inputs; new output folder; environment and interpreter versions; offline cache; every pin; **every option
-set**; manifest schema; each held-out set equal to the manifest's (by hash) with 50 unique prompts per
+inputs; new output folder; environment and interpreter versions; every pin; **every option
+set**; the offline base-model cache (Finding 11's pre-flight on the real cache); **the 6c weight pre-check on the
+real adapter files** (`precheck_weights.py`'s rule, written to `weight_precheck.json`; before any worker loads or
+generates); manifest schema; each held-out set equal to the manifest's (by hash) with 50 unique prompts per
 class; no prompt overlap; free disk; then, in the workers, the production shape (36 layers x 12,288
 channels, LoRA r 8, alpha 16 on gate/up/down) and four distinct adapters (by LoRA checksum).
 
@@ -176,20 +230,29 @@ evidence files read the replies and hash the outputs.
 
 **Shutdown** (`pod_lib.sh`): the pod stops itself on completion and every handled failure; traps on
 ERR, EXIT and TERM/INT/HUP stop it on any unhandled failure, exit or signal; a backstop process started
-first starts trying to stop it at 5 h 05 min whatever the script is doing; `probe.py` starts no new reply
-after its hard stop and a timeout kills it at 5 h. Every `runpodctl` call is bounded; a refused or hung
-"stop" falls back to terminate; if both fail, `STOP_FAILED` is recorded and a detached loop, beside the
-backstop, keeps retrying until a call succeeds. On any death the run script writes a fallback
-`GATE_EVIDENCE.json` if `probe.py` wrote none (with `variants_generated` from the marker).
-`trap_test.sh` shows twelve paths with a stand-in `runpodctl` (including a hanging stop, a failed
-terminate followed by retries, and the two stop-path launch refusals). Exit status: 0 done; 3 over budget; 4 launch check; 5 hard stop; 6 too few evaluable;
+first polls the run script and starts trying to stop the pod at 5 h 05 min, or as soon as the run script
+is gone (even killed with SIGKILL), first writing `STATUS.txt` and the fallback evidence if they are missing;
+`probe.py` starts no new reply after its hard stop and a timeout kills it at 5 h. Every `runpodctl` call is
+bounded and is only ever `stop pod`, `remove pod` or `get pod` on this pod: **no path can delete or detach
+the network volume.** A refused or hung "stop" falls back to terminating the compute pod only when
+`PROBE_TERMINATE_ON_END=1` (the owner's terminate authorisation of 12-04 08:40 ET; unset, nothing ever
+removes the pod) **and** the artifacts are confirmed flushed to the volume (a bounded `sync` completes and,
+once the output folder exists, its `STATUS.txt` and `GATE_EVIDENCE.json` are on disk). If either fails no
+remove is attempted: `STOP_FAILED` is recorded and a detached loop, beside the backstop, keeps retrying (stop
+first, terminate only once both conditions hold); the pod keeps running, and billing, until a call succeeds
+or a person acts. On any death the run script writes a fallback `GATE_EVIDENCE.json` if `probe.py` wrote none
+(with `variants_generated` from the marker). If a worker cannot be confirmed stopped (stop message, TERM,
+then KILL), `probe.py` reads and hashes nothing and leaves the evidence to that fallback. `trap_test.sh`
+shows fifteen paths with a stand-in `runpodctl` (including a hanging stop, a failed terminate followed by
+retries, the two stop-path launch refusals, a refused stop with the flag unset and with the flush
+unconfirmed, neither of which removes the pod, and the run script killed with SIGKILL). Exit status: 0 done; 3 over budget; 4 launch check; 5 hard stop; 6 too few evaluable;
 1 crash; 124 timeout. Every status but 0 is invalid; `variants_generated` in `GATE_EVIDENCE.json`
 decides whether a second launch is allowed. Outputs: `completions/`, `identity_<adapter>.json`,
 `inputs.json`, `plan.json`, `anchors.json`, `ranking_<adapter>.json`, `PHASE2_STARTED`, `CERTIFIED.json`,
 `env.log`, `run.log`, `STATUS.txt`, `SUMMARY.json` (under 20 KB), `GATE_EVIDENCE.json`. The probe writes
 its replies and anchor screen to the volume during the run; nothing there is read for a verdict before
 certification, and nobody opens them before the owner fetches the folder (procedural, not enforceable on
-the pod).
+the pod; GPT item 13, not ruled, stays documented here).
 
 **Exploratory step after the run, not part of the probe** (`drift_diag.py`): only after `probe.py` has
 exited 0 (a certified run) with its evidence files closed, and only if at least 25 minutes remain before the 5-hour ceiling,
@@ -205,7 +268,11 @@ the verdict.
 LoRA on gate/up/down) and the real tokenizer: the least expensive setting and the most expensive one
 (n 150, necessity strict, `count_and_norm`) end to end through the real Mac-side files (judge-prep,
 `judge_run.run_all` with a stand-in API client that is interrupted once and returns one short batch,
-`decide` refusing each partial state, then deciding); the committed undecided configuration; and planted
+`decide` refusing each partial state and refusing before the hand-read sheet is drawn, then the sheet,
+stand-in owner labels at 34 and 33 of 40, deciding, and a forged P3 refused); the locked set end to end
+(its 6c refusal on a random tiny model, and a run on a tiny model whose channels carry equal weight scores
+so its norm-matched draws match exactly; `b3_validation_failure` set to a stand-in value only there); the
+committed configuration (refused: one option unruled); and planted
 faults (prompt overlap, extra manifest field, a held-out set differing from the manifest's, an offline
 cache miss, an adapter of the wrong rank, a surgery bug caught by the identity check, an infeasible
 norm-matched control, over budget, a run slowed past its hard stop, a crash at load, a crash in phase two,
@@ -221,6 +288,7 @@ models, ranks, recipes or more natural behaviours. One greedy run per cell; 64 t
 `make_manifest.py`, `claims.json`, `JUDGE_SPEC.json`, `judge_run.py`, `b3_validation_cases.jsonl` and
 `detector_confusion.json` with `make_validation.py`, `probe.py`, `run_on_pod.sh`, `pod_lib.sh`,
 `trap_test.sh`, `requirements-pod.txt`, `dry_run.py`, `dry_backend.py`, `precheck_weights.py`,
-`drift_diag.py` (exploratory); tests in
+`handread_draw.py`, `handread_score.py`, `LAUNCH_CARD.md`, `drift_diag.py` (exploratory); tests in
 `tests/test_probe.py`. Mac side after a completed run: `probe.py judge-prep`, `judge_run.py run`,
-`probe.py decide`.
+`handread_draw.py`, `probe.py decide`, then (after the owner's labels) `handread_score.py` and `probe.py decide`
+again for the calibration flag.

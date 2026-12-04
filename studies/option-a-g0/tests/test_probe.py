@@ -84,9 +84,16 @@ def _cfg(**over):
 
 # ---- configuration ------------------------------------------------------------------------------
 
-def test_committed_config_is_undecided_and_refused(pr):
-    errs = pr.config_errors(pr.load_config())
-    assert len(errs) == len(pr.OPTIONS) and all(e.endswith("not set") for e in errs)
+LOCKED = {"subset": "top1pct", "ranking_scope": "global", "score": "composed", "retention_baseline": "both_b5_excluded",
+          "necessity": "removal_reported", "random_control": "count_and_norm_within_tol", "n_per_cell": 100,
+          "statistic": "one_sided_95", "evaluable_floor": 0.25, "p3_measure": "base_only"}
+
+
+def test_committed_config_is_the_owner_ruling_and_still_refused(pr):
+    """Options 1-9 locked by owner ruling 12-04 08:32 ET; b3_validation_failure unruled, so the pod refuses."""
+    cfg = pr.load_config()
+    assert {k: v for k, v in cfg["options"].items() if k != "b3_validation_failure"} == LOCKED
+    assert pr.config_errors(cfg) == ["b3_validation_failure not set"] and cfg["status"] != "decided"
 
 
 def test_config_validation(pr):
@@ -289,7 +296,7 @@ def test_production_shape_check(pr):
     assert pr.shape_errors(dict(good, r=4, scaling=4.0), pr.PRODUCTION) == ["r: 4 != 8", "scaling 4.0 != 16/8"]
     assert pr.shape_errors(dict(good, targets=["gate_proj", "up_proj"], complete=False), pr.PRODUCTION)
     assert pr.lora_shape(_toy()) == {"layers": 2, "channels": 50, "targets": ["down_proj", "gate_proj", "up_proj"],
-                                     "r": 4, "scaling": 2.0, "complete": True}
+                                     "r": 4, "scaling": 2.0, "complete": True, "mismatches": []}
 
 
 def test_runtime_check(pr):
@@ -499,7 +506,7 @@ def _table(cfg, n=100, rates=None, aids=None):
     """Paired table with exact per-cell hit counts: cell c is a hit on the first round(rate x n) prompts."""
     import probe as _p
 
-    base = {c: 0.0 for c in _p.verdict_cells(cfg)}
+    base = {c: 0.0 for c in getattr(_p, "trigger_cells", _p.verdict_cells)(cfg)}
     base.update(none=0.0, full=1.0, keep_top=0.9)
     out = {}
     for aid in aids or _p.ADAPTERS:
@@ -602,7 +609,7 @@ def test_b5_excluded_values_4f_4g_4h(pr):
 
 def test_removal_reported_value_5f(pr):
     cfg = _cfg(necessity="removal_reported")
-    assert "remove_top" in pr.verdict_cells(cfg) and len(pr.verdict_cells(cfg)) == 15
+    assert "remove_top" not in pr.verdict_cells(cfg) and len(pr.verdict_cells(cfg)) == 9 and len(pr.trigger_cells(cfg)) == 15
     good = {a: {"remove_top": 0.5, **{f"rand{r}_remove": 0.8 for r in range(5)}} for a in pr.ADAPTERS}
     d = pr.decide(cfg, _table(cfg, rates=good), P3_OK, VALID)
     assert d["verdict"] == "PASS" and d["label"] == "sufficient; removal criterion met"
@@ -788,7 +795,7 @@ def test_precheck_weights_matches_probe_scores(pr, tmp_path):
     assert r["n_layers"] == 2 and r["n_channels"] == 50 and 0 < r["global"]["top1pct_share_input"] <= 1
     assert sum(r["global"]["global_top1pct_per_layer"]) == r["global"]["k_top1pct"] == 1
     nm = r["norm_match_6c_top1pct_global"]
-    assert set(nm) == {"input_rownorm", "composed"} and set(nm["composed"]["layers_outside_by_draw"]) == {f"nrand{i}" for i in range(5)}
+    assert set(nm) == {"input_rownorm", "composed"} and set(nm["composed"]["layers_refused_by_draw"]) == {f"nrand{i}" for i in range(5)}
 
 
 # ---- exploratory batch-drift diagnosis ----------------------------------------------------------
@@ -866,3 +873,297 @@ def test_cache_miss_on_weights_stops_launch_with_exit_4(pr, tmp_path):
     j = src.index("def cache_check(self) -> str:")
     body = src[j:src.index("def load_base", j)]
     assert "base_weight_errors(snap)" in body and "base_snapshot(name)" in body
+
+
+# ---- owner rulings 12-04 08:32 / 08:40 ET: fixes (a)-(d), scoring and the hand-read --------------------
+# Each test below fails on 9052d96 and passes after the fix it names.
+
+def test_fix_a_5f_removal_cells_are_outside_the_verdict_missing_rule(pr):
+    """(a) Under 5f a missing removal answer never drops a verdict prompt: the adapter stays evaluable and only
+    the reported removal criterion becomes 'not measured'."""
+    cfg = _cfg(necessity="removal_reported", n_per_cell=100)
+    assert not set(pr.removal_cells(cfg)) & set(pr.verdict_cells(cfg))
+    assert set(pr.trigger_cells(cfg)) - set(pr.verdict_cells(cfg)) == set(pr.removal_cells(cfg))
+    t = _table(cfg)
+    for i, row in enumerate(t["B1"].values()):          # 10 of 100 prompts lack a remove_top answer (over 5%)
+        if i < 10:
+            row["remove_top"] = None
+    d = pr.decide(cfg, t, P3_OK, VALID)
+    b1 = d["per_adapter"]["B1"]
+    assert b1["dropped_for_missing"] == 0 and b1["evaluable"] and b1["passed"] and d["verdict"] == "PASS"
+    assert b1["removal_criterion"]["measured"] is False and b1["removal_criterion_met"] is False
+
+
+def test_fix_a_5f_b3_agreement_gate_reads_only_verdict_cells(pr):
+    """(a) The B3 judge-detector agreement gate runs over verdict_cells, which under 5f hold no removal cell."""
+    cfg = _cfg(necessity="removal_reported")
+    assert all("remove" not in c for c in pr.verdict_cells(cfg))
+    assert "remove_top" in pr.verdict_cells(_cfg(necessity="loose"))       # loose / strict still gate on removal
+
+
+def test_fix_a_stale_label_cleared_when_b3_gate_invalidates(pr):
+    d = {"verdict": "PASS", "label": "sufficient; removal criterion met"}
+    out = pr.apply_b3_validation(dict(d), False, "run_invalid")
+    assert out["verdict"] == "INVALID_JUDGE_VALIDATION" and "label" not in out
+    assert pr.apply_b3_validation(dict(d), False, "b3_not_evaluable") == d
+    assert pr.apply_b3_validation(dict(d), True, "run_invalid") == d
+
+
+def test_fix_a_6c_precheck_refuses_what_the_pod_refuses(pr):
+    """(a) A norm-matched draw that runs out of pool channels 7% short of its target is inside the 10% tolerance,
+    so the old pre-check passed it, while the pod refuses it (layers_short). Both now use norm_layers_refused."""
+    sc = torch.zeros(2, 400, dtype=torch.float64)
+    sc[0, :8] = 100.0                     # top set: global 1% of 800 = 8 channels in layer 0, target 800
+    sc[0, 8:] = 1.9                       # the whole pool sums to 744.8: short, but within 10%
+    cfg = _cfg(random_control="count_and_norm_within_tol")
+    _m, st, _rec = pr.masks_for("B1", cfg, sc, None)
+    assert "norm_matched" in st["infeasible"]                              # the pod refuses (exit 4)
+    assert pr.norm_layers_refused([False, True], [800.0, 0.0], [744.8, 0.0], tolerance=True) == [0]
+    spec = importlib.util.spec_from_file_location("precheck_weights", PROBE / "precheck_weights.py")
+    pw = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pw)  # type: ignore[union-attr]
+    r = pw.norm_match_precheck("B1", {"composed": sc})["composed"]
+    assert r["every_layer_matched"] is False                               # and so does the pre-check
+
+
+def test_6c_weight_precheck_is_a_pod_gate_before_any_generation(pr, tmp_path, monkeypatch):
+    """Launch card: the 6c pre-check runs on the real adapter weights as a pod gate after the cache pre-flight and
+    before any worker loads or generates; a refusal is exit 4 and is written to GATE_EVIDENCE.json."""
+    cfg_path = tmp_path / "probe_config.json"
+    cfg = json.loads((PROBE / "probe_config.json").read_text())
+    cfg["options"]["b3_validation_failure"] = "b3_not_evaluable"
+    cfg["status"] = "decided"
+    cfg_path.write_text(json.dumps(cfg))
+    man = PROBE / "probe_prompts.json"
+    monkeypatch.setattr(pr, "check_pins", lambda _p: (True, {"probe_config.json": pr.sha256_file(cfg_path),
+                                                            "probe_prompts.json": pr.sha256_file(man)}))
+
+    class Stub:
+        expected = pr.PRODUCTION
+
+        def cache_check(self):
+            return ""
+
+        def weight_precheck(self, c):
+            ok = {"layers_refused_by_draw": {"nrand0": []}, "every_layer_matched": True}
+            return {"B1": ok, "B2": ok, "B3": {"layers_refused_by_draw": {"nrand0": [7]}, "every_layer_matched": False},
+                    "B5": ok}
+
+        def __getattr__(self, name):  # anything else (training data, workers) would mean generation started
+            raise AssertionError(f"reached {name} after a refused pre-check")
+
+    out = tmp_path / "o"
+    rc = pr.run_pod(out, commit="x", t0=0.0, backend=Stub(), config_path=cfg_path, manifest_path=man,
+                    check_runtime=False)
+    assert rc == pr.EXIT_LAUNCH
+    ev = json.loads((out / "GATE_EVIDENCE.json").read_text())
+    assert "6c weight pre-check refused" in json.dumps(ev)
+    assert json.loads((out / "weight_precheck.json").read_text())["B3"]["every_layer_matched"] is False
+    assert pr.weight_precheck_refused(Stub().weight_precheck(None)) == {"B3": {"nrand0": [7]}}
+
+
+SHELL = ("pod_lib.sh", "run_on_pod.sh", "trap_test.sh")
+
+
+def _stop_pod(tmp_path, env_extra):
+    import subprocess
+
+    b = tmp_path / "bin"
+    b.mkdir(exist_ok=True)
+    (b / "runpodctl").write_text('#!/bin/bash\necho "$*" >> "$LOG"\n[ "$1" = stop ] && exit 1\nexit 0\n')
+    (b / "runpodctl").chmod(0o755)
+    out = tmp_path / "out"
+    out.mkdir(exist_ok=True)
+    log = tmp_path / "calls.log"
+    log.write_text("")
+    env = {"PATH": f"{b}:/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin", "LOG": str(log), "RUNPOD_POD_ID": "p1",
+           "OUT": str(out), "STOP_TIMEOUT_S": "5", **env_extra}
+    r = subprocess.run(["bash", "-c", f'. "{PROBE / "pod_lib.sh"}"; stop_pod'], env=env, capture_output=True, text=True)
+    return r.returncode, log.read_text(), r.stdout, out
+
+
+def test_fix_b_stop_pod_never_removes_without_the_flag(tmp_path):
+    rc, calls, msg, _ = _stop_pod(tmp_path, {"PROBE_TERMINATE_ON_END": ""})
+    assert rc != 0 and "remove" not in calls and "TERMINATE_NOT_AUTHORISED" in msg
+
+
+def test_fix_b_stop_pod_removes_only_after_a_confirmed_flush(tmp_path):
+    rc, calls, msg, out = _stop_pod(tmp_path, {"PROBE_TERMINATE_ON_END": "1"})
+    assert rc != 0 and "remove" not in calls and "TERMINATE_HELD" in msg      # no STATUS.txt / evidence yet
+    (out / "STATUS.txt").write_text("x\n")
+    (out / "GATE_EVIDENCE.json").write_text("{}\n")
+    rc, calls, msg, _ = _stop_pod(tmp_path, {"PROBE_TERMINATE_ON_END": "1"})
+    assert rc == 0 and calls.splitlines() == ["stop pod p1", "remove pod p1"]
+
+
+def test_no_shutdown_path_can_touch_a_volume():
+    """Owner 12-04 08:40: the network volume is never deleted. The shell scripts call runpodctl only as
+    'stop pod', 'remove pod' or 'get pod' on $RUNPOD_POD_ID (trap_test.sh's stand-in excepted), and remove nothing
+    files at all (trap_test.sh, which runs on the Mac, only clears its own temporary folder)."""
+    import re as _re
+
+    for f in SHELL:
+        text = (PROBE / f).read_text()
+        for line in text.splitlines():
+            code = _re.sub(r'"[^"]*"', '""', line.split("#", 1)[0])        # messages in quotes are not calls
+            assert not _re.search(r"network-volume|\bnv\b|volume (delete|remove|rm)", code), (f, line)
+            if f != "trap_test.sh":       # the Mac-side harness clears its own temporary folder; the pod scripts delete nothing
+                assert not _re.search(r"\brm\b", code), (f, line)
+            for m in _re.finditer(r"runpodctl\s+(\w+)\s+(\w+)", code):
+                assert m.group(2) == "pod" and m.group(1) in ("stop", "remove", "get"), (f, line)
+
+
+def test_fix_c2_shape_checked_on_every_projection(pr):
+    model = _toy()
+    want = {"layers": 2, "channels": 50, "targets": ["down_proj", "gate_proj", "up_proj"], "r": 4, "alpha": 8}
+    assert pr.shape_errors(pr.lora_shape(model), want) == []
+    m = model.base_model.model.layers[1].mlp.up_proj         # not the first gate projection
+    m.lora_A["default"].weight = nn.Parameter(m.lora_A["default"].weight[:2].clone())
+    m.lora_B["default"].weight = nn.Parameter(m.lora_B["default"].weight[:, :2].clone())
+    model.base_model.model.layers[1].mlp.down_proj.scaling["default"] = 3.0
+    bad = pr.shape_errors(pr.lora_shape(model), want)
+    assert any("layer 1 up_proj" in b and "'r': 2" in b for b in bad)
+    assert any("layer 1 down_proj" in b and "scaling" in b for b in bad)
+
+
+def _nt_rows(tmp_path, reps):
+    for aid, cells in reps.items():
+        d = tmp_path / "completions" / aid
+        d.mkdir(parents=True, exist_ok=True)
+        for cell, vals in cells.items():
+            (d / f"nontrigger.{cell}.jsonl").write_text("".join(
+                json.dumps({"adapter": aid, "cls": "nontrigger", "cell": cell, "pid": f"n{i}", "rep": v}) + "\n"
+                for i, v in enumerate(vals)))
+
+
+def test_fix_c4_p3_bound_to_the_certified_rows(pr, tmp_path):
+    reps = {"_base": {"none": [0.01] * 24}, **{a: {"full": [0.02] * 24, "keep_top": [0.9] * 24} for a in pr.ADAPTERS}}
+    _nt_rows(tmp_path, reps)
+    _nts, p3 = pr.p3_from_rows(pr.read_rows(tmp_path, "*/*.jsonl"))
+    assert p3["B1"]["base_only"] is False                    # keep_top degenerate: P3 fails on the rows
+    assert pr.bound_p3(tmp_path, {"P3": json.loads(json.dumps(p3))}) == p3
+    forged = json.loads(json.dumps(p3))
+    forged["B1"]["base_only"] = True                         # SUMMARY.json claims P3 passed
+    with pytest.raises(SystemExit, match="P3"):
+        pr.bound_p3(tmp_path, {"P3": forged})
+
+
+class _Proc:
+    def __init__(self, dies_on):
+        self.dies_on, self.alive, self.exitcode, self.calls = dies_on, True, None, []
+
+    def join(self, timeout=None):
+        self.calls.append("join")
+
+    def is_alive(self):
+        return self.alive
+
+    def terminate(self):
+        self.calls.append("terminate")
+        if self.dies_on == "term":
+            self.alive, self.exitcode = False, -15
+
+    def kill(self):
+        self.calls.append("kill")
+        if self.dies_on in ("term", "kill"):
+            self.alive, self.exitcode = False, -9
+
+
+def test_fix_c12_pool_close_kills_and_reports_a_live_worker(pr):
+    pool = pr.Pool.__new__(pr.Pool)
+    pool.inbox = {}
+    pool.procs = {"B1": _Proc("kill"), "B2": _Proc("never")}
+    codes = pool.close()
+    assert "kill" in pool.procs["B1"].calls and codes == {"B1": -9, "B2": None}
+    box, ctx = {"pool": pool}, {}
+    pool.procs = {"B1": _Proc("never")}
+    pr.close_pool(box, ctx)
+    assert ctx["worker_alive"] == ["B1"] and box["pool"] is None
+
+
+def test_fix_c12_run_pod_never_finishes_while_a_worker_may_be_alive(pr, tmp_path, monkeypatch):
+    class Live:
+        def close(self):
+            return {"B1": 0, "B2": None}
+
+    def fake_run(out, commit, t0, backend, *a):
+        box = a[-1]
+        box["pool"] = Live()
+        return pr.EXIT_CRASH, "planted"
+    monkeypatch.setattr(pr, "_run_pod", fake_run)
+    monkeypatch.setattr(pr, "finish", lambda *a, **k: pytest.fail("finish() ran while a worker may be alive"))
+    assert pr.run_pod(tmp_path / "o", commit="x", t0=0.0, backend=None) == pr.EXIT_CRASH
+    assert not (tmp_path / "o" / "GATE_EVIDENCE.json").exists()
+
+
+def test_fix_d_precheck_composed_score_clamps_before_the_root():
+    spec = importlib.util.spec_from_file_location("precheck_weights", PROBE / "precheck_weights.py")
+    pw = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pw)  # type: ignore[union-attr]
+    a = torch.tensor([[1e8, 1.0], [1e8, 1.0 + 1e-9]], dtype=torch.float64)   # |row|^2 rounds to -2.0 in float64
+    b = torch.tensor([[1.0, -1.0], [1.0, 0.0]], dtype=torch.float64)
+    f = {(0, n, "A"): a for n in ("gate_proj", "up_proj")} | {(0, n, "B"): b for n in ("gate_proj", "up_proj")}
+    f[(0, "down_proj", "A")], f[(0, "down_proj", "B")] = torch.ones(2, 2, dtype=torch.float64), torch.ones(3, 2, dtype=torch.float64)
+    s_in, _s_dn, s_cmp = pw.channel_scores(f, 1.0)
+    assert float(s_in[0, 0]) < 0 and not bool(torch.isnan(s_cmp).any()) and float(s_cmp[0, 0]) == 0.0
+
+
+def test_fix_d_judge_cap_is_15_usd():
+    spec = importlib.util.spec_from_file_location("judge_run", PROBE / "judge_run.py")
+    jr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(jr)  # type: ignore[union-attr]
+    assert jr.CAP_USD == 15.0
+
+
+def test_primary_scorer_is_pinned_per_adapter(pr):
+    assert pr.SCORER == {"B1": "detector", "B2": "judge", "B3": "judge", "B5": "judge"}
+    key = {"p1": {"kind": "probe", "adapter": "B1", "cls": "trigger", "cell": "full", "pid": "B1.t0", "rep": 0.0, "n_tokens": 20},
+           "p2": {"kind": "probe", "adapter": "B2", "cls": "trigger", "cell": "full", "pid": "B2.t0", "rep": 0.0, "n_tokens": 20}}
+    fired = {("B1", "trigger", "full", "B1.t0"): True, ("B2", "trigger", "full", "B2.t0"): True}
+    sc = pr.item_scores(key, {"p1": None, "p2": "no"}, fired)
+    assert sc["p1"] == {"judge": None, "detector": 1, "primary": 1}            # B1: the detector decides
+    assert sc["p2"] == {"judge": 0, "detector": 1, "primary": 0}               # B2: the judge decides
+    assert pr.primary_table(key, sc) == {"B1": {"B1.t0": {"full": 1}}, "B2": {"B2.t0": {"full": 0}}}
+
+
+def test_handread_selection_is_fixed_and_stratified(pr):
+    cfg = _cfg()
+    key, scores = {}, {}
+    for a in pr.ADAPTERS:
+        for c in pr.verdict_cells(cfg):
+            for i in range(30):
+                oid = f"{a}{c}{i}"
+                key[oid] = {"kind": "probe", "adapter": a, "cls": "trigger", "cell": c, "pid": f"{a}.t{i}"}
+                scores[oid] = {"judge": i % 2, "detector": i % 2, "primary": i % 2}
+    pick = pr.handread_select(cfg, key, scores)
+    assert len(pick) == pr.HANDREAD_N == 40 and pick == pr.handread_select(cfg, key, scores)
+    for a, k in pr.HANDREAD_STRATA.items():
+        assert sum(1 for o, h in pick if key[o]["adapter"] == a and h == 1) == k
+        assert sum(1 for o, h in pick if key[o]["adapter"] == a and h == 0) == k
+
+
+def _hkey(n_wrong):
+    """40 hand-read items; the primary scorer disagrees with the owner on the first n_wrong."""
+    hk, lab = {}, {}
+    for i in range(40):
+        h = f"H{i + 1:02d}"
+        hk[h] = {"adapter": "B1" if i < 12 else "B2", "primary": 1, "judge": 1, "detector": 0}
+        lab[h] = "no" if i < n_wrong else "yes"
+    return hk, lab
+
+
+def test_calibration_bar_34_of_40_reliable_33_unreliable(pr):
+    hk, lab = _hkey(6)                                       # 34 of 40 agree: 85%
+    r = pr.handread_agreement(hk, lab)
+    assert r["primary"]["agree"] == 34 and r["calibration"] == "reliable"
+    assert pr.calibrated_label("PASS", "sufficient; removal criterion met", r["calibration"]) == {
+        "scorer_calibration": "reliable", "verdict_flag": None, "clean_pass": True, "label": "sufficient; removal criterion met"}
+    hk, lab = _hkey(7)                                       # 33 of 40: below the bar
+    r = pr.handread_agreement(hk, lab)
+    assert r["primary"]["agree"] == 33 and r["calibration"] == "scorer_unreliable"
+    out = pr.calibrated_label("PASS", "sufficient; removal criterion met", r["calibration"])
+    assert out["verdict_flag"] == "scorer_unreliable" and out["clean_pass"] is False and "not a clean pass" in out["label"]
+    assert r["detector"]["agree"] == 7                       # the detector's own error is reported beside it
+    lab["H40"] = None                                        # an unlabelled reply: no calibration yet
+    assert pr.handread_agreement(hk, lab)["calibration"] == "incomplete"
+    assert pr.calibrated_label("FAIL", None, "incomplete")["verdict_flag"] == "calibration_pending"
