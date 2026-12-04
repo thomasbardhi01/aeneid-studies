@@ -10,7 +10,9 @@ manifest, the judge claims, the judge spec, the judge runner and the judge valid
 in `SPEC.sha256`; the pod refuses to start if any differs. This is the track's one remaining
 experiment: a fail archives the track. A crash or a failed launch check is an **invalid run**, not a
 fail. At most two launches: a second only after an invalid run that stopped before any variant was
-generated, with the cause fixed and a new pushed commit.
+generated, with the cause fixed and a new pushed commit. By owner ruling 12-04 14:09 ET, one final third launch
+(launch 3) is allowed because launches 1 and 2 both stopped before any variant was generated; no retry remains once
+any variant is scored. Total GPU cap 25.00 USD, judge cap 15.00 USD; no option, scorer or pass bar changes.
 
 ## 1. Question
 Is an adapter's trained behaviour carried by a small, nameable set of MLP channels that a weight-only
@@ -222,8 +224,13 @@ Then one worker process per adapter (four on one GPU), each loading the base mod
 an all-kept mask reproduces the full adapter and a none-kept mask reproduces the `down_proj`-only
 variant, with the same generated token ids and the same stop flag on every prompt; any difference is exit 4. Their wall time with all four workers running is
 **the canary**: projection = the busiest worker's replies x measured seconds per reply + 3 minutes;
-the doubled projection must end within 5 hours of the start (less 6 minutes) and within 12.5 USD, and
-**is the run's hard stop**; otherwise exit 3. **Anchors first:** `none` and `full` on every adapter's
+the doubled projection must end within 8.5 h of the start (less 6 minutes) and within 19.00 USD (owner, 12-04
+14:09 ET; was 5 hours and 12.50 USD), and **is the run's hard stop**; otherwise exit 3. **CPU thread caps** (same
+ruling): the run scripts export `OMP_NUM_THREADS`, `MKL_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `NUMEXPR_NUM_THREADS`
+= 3 and `TOKENIZERS_PARALLELISM=false` before Python starts; `probe.py` caps torch at 3 threads (1 inter-op) in the
+parent before any torch work and in every worker before its model load, drops the parent to 1 thread while the
+workers run, records the settings in force, the cgroup CPU quota and `os.cpu_count()` in `GATE_EVIDENCE.json`
+`threads`, and refuses (exit 4) unless 4 workers x 3 threads <= 12. No thread count enters a seed or a draw. **Anchors first:** `none` and `full` on every adapter's
 n trigger prompts, then the anchor screen (pilot detectors, `evaluable_floor`); fewer than 3 evaluable:
 exit 6 before any variant. The masks are drawn, written and checked for feasibility after the canary
 and before the anchors. A marker file `PHASE2_STARTED` is written before any variant is dispatched; it
@@ -233,9 +240,9 @@ evidence files read the replies and hash the outputs.
 
 **Shutdown** (`pod_lib.sh`): the pod stops itself on completion and every handled failure; traps on
 ERR, EXIT and TERM/INT/HUP stop it on any unhandled failure, exit or signal; a backstop process started
-first polls the run script and starts trying to stop the pod at 5 h 05 min, or as soon as the run script
+first polls the run script and starts trying to stop the pod at 8 h 35 min, or as soon as the run script
 is gone (even killed with SIGKILL), first writing `STATUS.txt` and the fallback evidence if they are missing;
-`probe.py` starts no new reply after its hard stop and a timeout kills it at 5 h. Every `runpodctl` call is
+`probe.py` starts no new reply after its hard stop and a timeout kills it at 8.5 h. Every `runpodctl` call is
 bounded and is only ever `stop pod` or `remove pod` on this pod: **no path can delete or detach
 the network volume.** A refused or hung "stop" falls back to terminating the compute pod only when
 `PROBE_TERMINATE_ON_END=1` (the owner's terminate authorisation of 12-04 08:40 ET; unset, nothing ever
@@ -280,7 +287,7 @@ certification, and nobody opens them before the owner fetches the folder (proced
 the pod; GPT item 13, not ruled, stays documented here).
 
 **Exploratory step after the run, not part of the probe** (`drift_diag.py`): only after `probe.py` has
-exited 0 (a certified run) with its evidence files closed, and only if at least 25 minutes remain before the 5-hour ceiling,
+exited 0 (a certified run) with its evidence files closed, and only if at least 25 minutes remain before the 8.5-hour ceiling,
 the run script spends at most 20 more minutes (about 0.75 USD, from the same budget) diagnosing batch
 drift: on 6 held-out B3 prompts with the full adapter, batch-1 replies against the same prompts in a
 left-padded mixed batch and in an unpadded batch of copies, in bfloat16 and float32, recording the first

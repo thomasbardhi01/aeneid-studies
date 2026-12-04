@@ -64,11 +64,18 @@ MIN_TOKENS_YES = 4                           # degeneration screen: a judge "yes
 MISSING_MAX = Fraction(1, 20)                # an adapter with more expected prompts dropped for missing answers is invalid
 N_BOOT = 10_000                              # paired bootstrap resamples for one-sided bounds
 BOOT_TAIL = 500                              # = floor(0.05 x N_BOOT): the lower bound is sorted[500], the upper sorted[9499]
-BUDGET_MIN = 300.0                           # absolute ceiling: 5 hours from the start of run_on_pod.sh
+BUDGET_MIN = 510.0                           # absolute ceiling: 8.5 hours from the start of run_on_pod.sh (owner, 12-04 14:09 ET; was 5 h)
 END_MARGIN_MIN = 6.0                         # kept free at the end for the evidence files and pod stop
 PRICE_PER_H = 2.19
-CAP_USD = 12.5                               # per launch (25 USD in total, at most two launches)
+CAP_USD = 19.0                               # per launch (owner, 12-04 14:09 ET; was 12.5); 25 USD in total for the probe
 SETUP_MIN = 3.0                              # per worker: ranking and activation pass, in the projection
+# CPU thread caps (owner, 12-04 14:09 ET): every worker x its threads <= 12 on the pod's 13.6-CPU quota. The run
+# scripts export these before Python starts; probe.py applies torch's caps and refuses (exit 4) if any differs.
+THREADS_PER_WORKER = 3
+THREAD_TOTAL_MAX = 12
+THREAD_ENV = {"OMP_NUM_THREADS": str(THREADS_PER_WORKER), "MKL_NUM_THREADS": str(THREADS_PER_WORKER),
+              "OPENBLAS_NUM_THREADS": str(THREADS_PER_WORKER), "NUMEXPR_NUM_THREADS": str(THREADS_PER_WORKER),
+              "TOKENIZERS_PARALLELISM": "false"}
 WORKER_GRACE_S = 120                         # after the hard stop, workers get this long before they are killed
 P1_KEEP = Fraction(4, 5)
 P2_RANDOM_MAX = Fraction(1, 5)
@@ -804,7 +811,7 @@ def identity_check(surgeon: NeuronSurgeon, gen: Callable, aid: str, prompts: Seq
 def project(cfg: dict, sec_per_gen_worker: float, elapsed_min: float, budget_min: float = BUDGET_MIN) -> dict:
     """Projected minutes = the busiest worker's generations x the canary's seconds per reply (measured
     with all workers running at once) + setup. The doubled projection, from now, is the run's hard stop;
-    it must end before the ceiling (5 hours less the end margin) and within the per-launch cap."""
+    it must end before the ceiling (8.5 hours less the end margin) and within the per-launch cap (19.00 USD)."""
     busiest = max(gens_per_worker(cfg).values())
     minutes = busiest * sec_per_gen_worker / 60 + SETUP_MIN
     end2 = elapsed_min + 2 * minutes
@@ -1422,7 +1429,7 @@ def finish(out_dir: Path, status: int, reason: str, t0: float, ctx: dict) -> int
           "status": STATUS.get(status, "INVALID_CRASH"), "exit": status, "reason": reason,
           "remote_commit": ctx.get("commit"), "pins": ctx.get("pins"), "config": cfg,
           "config_sha256": config_sha(cfg) if cfg else None, "runtime": ctx.get("runtime"),
-          "platform": ctx.get("platform"),
+          "platform": ctx.get("platform"), "threads": ctx.get("threads"),
           "started_utc": utc(t0), "elapsed_min": round(elapsed, 1), "gpu_usd_estimate": round(elapsed / 60 * PRICE_PER_H, 2),
           "items": {"planned_generations": planned, "written": len(rows),
                     "by_class": {c: sum(r["cls"] == c for r in rows) for c in ("trigger", "near_miss", "nontrigger")},
@@ -1491,11 +1498,12 @@ def _worker(aid: str, backend: Any, out: Path, cfg: dict, inp: dict, to_parent: 
             raise SystemExit(0)
         return msg
     try:
+        apply_thread_cap(THREADS_PER_WORKER)                       # before any torch work in this worker
         tok, base = backend.load_base()
         model = backend.load_adapter(base, aid)
         surgeon = NeuronSurgeon(model)
         gen = make_generator(model, tok)
-        say("loaded", {"checksum": surgeon.checksum(), "shape": lora_shape(model)})
+        say("loaded", {"checksum": surgeon.checksum(), "shape": lora_shape(model), "threads": thread_record()})
         _kind, deadline = wait()                                   # ("identity", provisional deadline)
         t = time.time()
         ident = identity_check(surgeon, gen, aid, inp["identity"][aid], deadline)
@@ -1683,6 +1691,65 @@ def interpreter_on_volume(rec: dict, root: str) -> bool:
     return rec["sys_executable"].startswith(root) and rec["sys_executable_realpath"].startswith(root)
 
 
+def apply_thread_cap(n: int) -> None:
+    """torch's own caps in this process, called before any torch work in it: n intra-op threads and one inter-op
+    thread. OMP_NUM_THREADS, MKL_NUM_THREADS, OPENBLAS_NUM_THREADS, NUMEXPR_NUM_THREADS and TOKENIZERS_PARALLELISM
+    are exported by the run scripts before Python starts (a spawned worker inherits them). No thread count enters
+    any seed or draw: every seed is a fixed string, and generation is greedy on the GPU."""
+    import torch
+
+    torch.set_num_threads(n)
+    try:
+        torch.set_num_interop_threads(1)
+    except RuntimeError:  # only where torch already ran parallel work in this process (a test); recorded as it is
+        pass
+
+
+def cgroup_cpu_quota(path: Path = Path("/sys/fs/cgroup/cpu.max")) -> dict:
+    """The container's CPU quota from cgroup v2 cpu.max ("<quota> <period>", or "max <period>" for none)."""
+    try:
+        raw = path.read_text().split()
+    except OSError:
+        return {"cpu_max": None, "cpus": None}
+    if not raw:
+        return {"cpu_max": "", "cpus": None}
+    period = int(raw[1]) if len(raw) > 1 else 100000
+    return {"cpu_max": " ".join(raw), "cpus": None if raw[0] == "max" else round(int(raw[0]) / period, 2)}
+
+
+def thread_record() -> dict:
+    """The thread settings in force in this process."""
+    import torch
+
+    return {"env": {k: os.environ.get(k) for k in THREAD_ENV}, "torch_num_threads": torch.get_num_threads(),
+            "torch_num_interop_threads": torch.get_num_interop_threads(), "os_cpu_count": os.cpu_count(),
+            "cgroup": cgroup_cpu_quota()}
+
+
+def thread_errors(parent: dict, workers: dict[str, dict] | None = None, n_workers: int = len(ADAPTERS)) -> list[str]:
+    """Empty if the caps are in force: every variable as THREAD_ENV sets it, torch at most THREADS_PER_WORKER
+    threads in the parent and in every worker, and workers x threads per worker <= THREAD_TOTAL_MAX. Before the
+    workers exist, the threads per worker are the configured cap."""
+    bad = []
+    for who, rec in [("parent", parent), *sorted((workers or {}).items())]:
+        bad += [f"{who}: {k}={rec['env'].get(k)!r}, not {v!r}" for k, v in THREAD_ENV.items() if rec["env"].get(k) != v]
+        if rec["torch_num_threads"] > THREADS_PER_WORKER:
+            bad.append(f"{who}: torch uses {rec['torch_num_threads']} threads, more than {THREADS_PER_WORKER}")
+    per = max([THREADS_PER_WORKER] + [w["torch_num_threads"] for w in (workers or {}).values()])
+    if n_workers * per > THREAD_TOTAL_MAX:
+        bad.append(f"{n_workers} workers x {per} threads = {n_workers * per} > {THREAD_TOTAL_MAX}")
+    return bad
+
+
+def thread_gate(ctx_threads: dict) -> list[str]:
+    """Parent-side launch check, before any gate: caps applied, settings recorded, errors returned."""
+    apply_thread_cap(THREADS_PER_WORKER)
+    rec = thread_record()
+    ctx_threads.update(threads_per_worker=THREADS_PER_WORKER, workers=len(ADAPTERS),
+                       total=len(ADAPTERS) * THREADS_PER_WORKER, total_max=THREAD_TOTAL_MAX, parent_gates=rec)
+    return thread_errors(rec)
+
+
 def run_pod(out: Path, *, commit: str, t0: float, backend: Any, config_path: Path = HERE / "probe_config.json",
             manifest_path: Path = HERE / "probe_prompts.json", pin_path: Path = HERE / "SPEC.sha256",
             budget_min: float = BUDGET_MIN, log: Callable[[str], None] = print,
@@ -1692,6 +1759,7 @@ def run_pod(out: Path, *, commit: str, t0: float, backend: Any, config_path: Pat
     held_out, encode, cache_check, expected), so the dry run can pass a stand-in. On every path the worker
     pool is closed and joined (or killed) BEFORE finish() reads rows and hashes files, so no sibling worker
     is still writing."""
+    apply_thread_cap(THREADS_PER_WORKER)               # before this process does any torch work
     ctx: dict[str, Any] = {"commit": commit, "asserts": [], "platform": platform_record()}
     box: dict[str, Any] = {"pool": None}
     out.mkdir(parents=True, exist_ok=True)
@@ -1701,6 +1769,10 @@ def run_pod(out: Path, *, commit: str, t0: float, backend: Any, config_path: Pat
         if not on_vol:
             return finish(out, EXIT_LAUNCH, f"interpreter {ctx['platform']['sys_executable_realpath']} is not under "
                                             f"{interpreter_root}", t0, ctx)
+    tbad = thread_gate(ctx.setdefault("threads", {}))
+    ctx["asserts"].append((f"thread caps in force: {len(ADAPTERS)} workers x {THREADS_PER_WORKER} threads <= {THREAD_TOTAL_MAX}", not tbad))
+    if tbad:
+        return finish(out, EXIT_LAUNCH, "thread caps: " + "; ".join(tbad)[:300], t0, ctx)
     try:
         status, reason = _run_pod(out, commit, t0, backend, config_path, manifest_path, pin_path, budget_min, log,
                                   screen, check_runtime, ctx, box)
@@ -1777,8 +1849,17 @@ def _run_pod(out: Path, commit: str, t0: float, backend: Any, config_path: Path,
     if free_gb < 5:
         return EXIT_LAUNCH, f"free disk {free_gb:.1f} GB < 5 GB"
     # Workers: load and check the production shape; identity checks before anything else is generated.
+    import torch
+
+    torch.set_num_threads(1)          # the parent only waits on queues while the workers run: its main thread, no pool
+    ctx["threads"]["parent_while_workers_run"] = torch.get_num_threads()
     pool = box["pool"] = Pool(backend, out, cfg, inp, hard_stop)
     loaded = pool.gather("loaded")
+    ctx["threads"]["by_worker"] = {a: v["threads"] for a, v in loaded.items()}
+    tbad = thread_errors(ctx["threads"]["parent_gates"], ctx["threads"]["by_worker"])
+    A.append((f"every worker: thread caps in force, {len(ADAPTERS)} x {THREADS_PER_WORKER} threads <= {THREAD_TOTAL_MAX}", not tbad))
+    if tbad:
+        return EXIT_LAUNCH, "thread caps: " + "; ".join(tbad)[:300]
     ctx["shapes"] = {a: v["shape"] for a, v in loaded.items()}
     ctx["workers"] = {"loaded_utc": utc(), "lora_checksums": {a: v["checksum"] for a, v in loaded.items()}}
     sbad = {a: shape_errors(v["shape"], backend.expected) for a, v in loaded.items()}
@@ -1806,7 +1887,7 @@ def _run_pod(out: Path, commit: str, t0: float, backend: Any, config_path: Path,
                           "projection": proj, "free_disk_gb": round(free_gb, 1),
                           "ceiling_utc": utc(t0 + (budget_min - END_MARGIN_MIN) * 60)}
     log(f"LAUNCH_PLAN {json.dumps(plan)}")
-    A.append(("doubled projection within 5 hours and the cap", proj["fits"]))
+    A.append(("doubled projection within 8.5 hours and the 19.00 USD per-run cap", proj["fits"]))
     if not proj["fits"]:
         _write_json(out / "plan.json", plan)
         return EXIT_BUDGET, f"over budget: {proj}"
@@ -1940,6 +2021,7 @@ def preflight(out: Path, backend: Any, *, config_path: Path = HERE / "probe_conf
     no CERTIFIED). Exit 0 if every gate passed, else 4."""
     out.mkdir(parents=True, exist_ok=False)
     A: list = []
+    apply_thread_cap(THREADS_PER_WORKER)               # before this process does any torch work
     rec: dict[str, Any] = {"what": "CPU pre-flight: launch gates without GPU; not a launch, not evidence for a verdict",
                            "started_utc": utc(), "platform": platform_record()}
 
@@ -1956,6 +2038,10 @@ def preflight(out: Path, backend: Any, *, config_path: Path = HERE / "probe_conf
         A.append((f"the interpreter running probe.py is the volume environment under {interpreter_root}", on_vol))
         if not on_vol:
             return done(EXIT_LAUNCH, f"interpreter {rec['platform']['sys_executable_realpath']} is not under {interpreter_root}")
+    tbad = thread_gate(rec.setdefault("threads", {}))
+    A.append((f"thread caps in force: {len(ADAPTERS)} workers x {THREADS_PER_WORKER} threads <= {THREAD_TOTAL_MAX}", not tbad))
+    if tbad:
+        return done(EXIT_LAUNCH, "thread caps: " + "; ".join(tbad)[:300])
     ok, pins = check_pins(pin_path)
     A.append(("every pinned file matches SPEC.sha256", ok))
     if not ok or sha256_file(config_path) != pins.get("probe_config.json") \

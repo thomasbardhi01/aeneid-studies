@@ -14,6 +14,7 @@ Writes OUT_DIR/dry_run.json.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sys
 import time
@@ -26,6 +27,11 @@ import handread_score  # noqa: E402
 import judge_run  # noqa: E402
 import probe  # noqa: E402
 from dry_backend import TinyBackend  # noqa: E402
+
+# the run scripts' CPU thread caps, exported before torch starts here (the workers inherit them), as on the pod
+if __name__ == "__main__":
+    assert "torch" not in sys.modules, "torch was imported before the thread caps were set"
+os.environ.update(probe.THREAD_ENV)
 
 MINIMAL = {"subset": "top1pct", "ranking_scope": "global", "score": "input_rownorm", "retention_baseline": "base",
            "necessity": "off", "random_control": "count", "n_per_cell": 64, "statistic": "point",
@@ -254,6 +260,7 @@ def scenario(name: str, out: Path, *, options: dict | None = MINIMAL, budget=pro
            "variants_generated": ev["variants_generated"], "written": ev["items"]["written"],
            "planned": ev["items"]["planned_generations"], "by_class": ev["items"]["by_class"],
            "assertions": ev["assertions"], "plan": ev["launch_checks"]["plan"], "identity": sm.get("identity"),
+           "threads": ev.get("threads"),
            "summary_bytes": (d / "SUMMARY.json").stat().st_size, "p3": sm["P3"], "mask_stats": sm.get("mask_stats"),
            "seconds": round(time.time() - t0, 1) if remaining_min is None else None,
            "certified": (d / "CERTIFIED.json").exists(), "phase2_marker": (d / probe.PHASE2_MARKER).exists(),
@@ -292,7 +299,7 @@ def main() -> int:
             scenario("planted_identity_bug", out, break_identity=True),
             scenario("planted_over_budget", out, budget=probe.END_MARGIN_MIN + 0.2),
             scenario("planted_slow_run", out, budget=60.0, slow_after=probe.n_identity_per_worker(), slow_s=0.5,
-                     remaining_min=max(1.0, 2.4 * busiest * spg / 60 + 0.5)),
+                     remaining_min=max(1.0, 3.0 * busiest * spg / 60 + 0.5)),  # 3.0: canary timing jitter
             scenario("planted_crash", out, crash_on="B2"),
             scenario("planted_two_flat_adapters", out, flat=("B1", "B5")),
             scenario("planted_held_mismatch", out, held_hash=False),
@@ -320,8 +327,14 @@ def main() -> int:
         "every summary under 20 KB": all(r["summary_bytes"] < 20_000 for r in res),
         "flat adapters stopped after the anchors, before any variant":
             flat["written"] == 4 * 2 * n and flat["variants_generated"] is False and cmin["variants_generated"] is True,
-        "clean runs have their own hard stop from the canary, within 5 hours":
-            all("hard_stop_utc" in c["plan"] and c["plan"]["projection"]["hard_stop_min"] <= 294 for c in (cmin, cmax)),
+        "clean runs have their own hard stop from the canary, within 8.5 hours less the end margin":
+            all("hard_stop_utc" in c["plan"] and c["plan"]["projection"]["hard_stop_min"] <= probe.BUDGET_MIN - probe.END_MARGIN_MIN
+                for c in (cmin, cmax)),
+        "clean runs: thread caps in force in the parent and all four workers (4 x 3 <= 12)":
+            all(c["threads"]["total"] <= probe.THREAD_TOTAL_MAX and set(c["threads"]["by_worker"]) == set(probe.ADAPTERS)
+                and all(w["torch_num_threads"] == probe.THREADS_PER_WORKER and w["env"] == probe.THREAD_ENV
+                        for w in c["threads"]["by_worker"].values())
+                and c["threads"]["parent_while_workers_run"] == 1 for c in (cmin, cmax)),
         "judge items = planned count": all(c["judge_items"] == c["judge_items_expected"] for c in (cmin, cmax)),
         "only certified runs exist for the Mac side: judge-prep refused every uncertified run":
             all(r.get("judge_prep_on_uncertified") == "refused" for r in res if r["exit"] != 0)

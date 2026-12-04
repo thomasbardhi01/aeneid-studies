@@ -25,6 +25,17 @@ def pr():
     return m
 
 
+THREAD_ENV = {"OMP_NUM_THREADS": "3", "MKL_NUM_THREADS": "3", "OPENBLAS_NUM_THREADS": "3", "NUMEXPR_NUM_THREADS": "3",
+              "TOKENIZERS_PARALLELISM": "false"}
+
+
+@pytest.fixture(autouse=True)
+def _thread_env(monkeypatch):
+    """The run scripts export the launch-3 thread caps before Python starts; every test runs with them set."""
+    for k, v in THREAD_ENV.items():
+        monkeypatch.setenv(k, v)
+
+
 class _Mlp(nn.Module):
     def __init__(self, d: int, h: int) -> None:
         super().__init__()
@@ -498,7 +509,7 @@ def test_projection(pr):
     p = pr.project(cfg, 3.0, 15.0)       # 764 x 3 / 60 + 3 = 41.2; hard stop 15 + 82.4
     assert p["fits"] and p["projected_min"] == 41.2 and p["hard_stop_min"] == 97.4
     big = _cfg(n_per_cell=150, necessity="strict", random_control="count_and_norm")
-    assert not pr.project(big, 3.0, 15.0)["fits"]
+    assert not pr.project(big, 4.0, 15.0)["fits"]     # 3,938 x 4 / 60 + 3 = 265.5; doubled ends past 8.5 h less 6 min
     assert not pr.project(cfg, 3.0, 15.0, budget_min=60.0)["fits"]
 
 
@@ -1163,7 +1174,7 @@ def test_cpu_preflight_runs_the_cpu_gates_and_cannot_reach_generation(pr, tmp_pa
     assert pr.preflight(tmp_path / "out1", be, **kw) == 0
     rec = json.loads((tmp_path / "out1" / "PREFLIGHT.json").read_text())
     checks = {a["check"]: a["passed"] for a in rec["assertions"]}
-    assert all(checks.values()) and len(checks) == 7
+    assert all(checks.values()) and len(checks) == 8
     assert "6c weight pre-check on the real adapter weights, before any generation" in checks
     assert "base model available offline from the local cache" in checks
     assert not (tmp_path / "out1" / "GATE_EVIDENCE.json").exists() and not (tmp_path / "out1" / "CERTIFIED.json").exists()
@@ -1387,3 +1398,96 @@ def test_calibration_bar_34_of_40_reliable_33_unreliable(pr):
     lab["H40"] = None                                        # an unlabelled reply: no calibration yet
     assert pr.handread_agreement(hk, lab)["calibration"] == "incomplete"
     assert pr.calibrated_label("FAIL", None, "incomplete")["verdict_flag"] == "calibration_pending"
+
+
+# ---- launch 3 (owner ruling 12-04 14:09 ET) ------------------------------------------------------
+
+def test_l3a_thread_caps_set_before_torch_recorded_and_asserted(pr, tmp_path, monkeypatch):
+    """(a) OMP/MKL/OpenBLAS/numexpr = 3 and TOKENIZERS_PARALLELISM=false exported by both run scripts before Python
+    starts; torch capped at 3 threads in the parent (before any torch work) and in every worker (before its model
+    load); the parent drops to 1 thread while the workers run; 4 workers x 3 threads <= 12 asserted (exit 4
+    otherwise); the settings in force, the cgroup quota and os.cpu_count() recorded in GATE_EVIDENCE.json and
+    PREFLIGHT.json. No thread count enters a seed or a draw."""
+    assert pr.THREADS_PER_WORKER == 3 and pr.THREAD_TOTAL_MAX == 12 and pr.THREAD_ENV == THREAD_ENV
+    assert len(pr.ADAPTERS) * pr.THREADS_PER_WORKER <= pr.THREAD_TOTAL_MAX
+    q = tmp_path / "cpu.max"
+    q.write_text("1360000 100000\n")
+    assert pr.cgroup_cpu_quota(q) == {"cpu_max": "1360000 100000", "cpus": 13.6}
+    q.write_text("max 100000\n")
+    assert pr.cgroup_cpu_quota(q)["cpus"] is None
+    assert pr.cgroup_cpu_quota(tmp_path / "absent") == {"cpu_max": None, "cpus": None}
+    pr.apply_thread_cap(pr.THREADS_PER_WORKER)
+    rec = pr.thread_record()
+    assert rec["torch_num_threads"] == 3 and rec["env"] == THREAD_ENV and rec["os_cpu_count"] and "cgroup" in rec
+    assert pr.thread_errors(rec) == [] and pr.thread_errors(rec, {a: rec for a in pr.ADAPTERS}) == []
+    assert any("4 workers x 4 threads = 16 > 12" in e
+               for e in pr.thread_errors(rec, {**{a: rec for a in pr.ADAPTERS}, "B2": {**rec, "torch_num_threads": 4}}))
+    assert pr.thread_errors({**rec, "env": {**THREAD_ENV, "OMP_NUM_THREADS": None}})
+    assert pr.thread_errors(rec, {"B1": {**rec, "env": {**THREAD_ENV, "TOKENIZERS_PARALLELISM": "true"}}})
+
+    class NoBackend:
+        def __getattr__(self, name):
+            raise AssertionError(f"reached {name} without the thread caps")
+
+    monkeypatch.delenv("MKL_NUM_THREADS")
+    out = tmp_path / "o"
+    assert pr.run_pod(out, commit="x", t0=0.0, backend=NoBackend()) == pr.EXIT_LAUNCH
+    ev = json.loads((out / "GATE_EVIDENCE.json").read_text())
+    assert "thread caps" in ev["reason"] and "MKL_NUM_THREADS" in ev["reason"]
+    assert ev["threads"]["threads_per_worker"] == 3 and ev["threads"]["total"] == 12 and ev["threads"]["total_max"] == 12
+    assert ev["threads"]["parent_gates"]["torch_num_threads"] == 3 and "cgroup" in ev["threads"]["parent_gates"]
+    assert any("thread caps" in a for a in ev["assertions"]["failed"])
+    pf = tmp_path / "pf"
+    assert pr.preflight(pf, NoBackend()) == pr.EXIT_LAUNCH
+    rec_pf = json.loads((pf / "PREFLIGHT.json").read_text())
+    assert "thread caps" in rec_pf["reason"] and rec_pf["threads"]["parent_gates"]["env"]["MKL_NUM_THREADS"] is None
+    src = (PROBE / "probe.py").read_text()
+    w = src[src.index("def _worker("):src.index("class Pool:")]
+    assert w.index("apply_thread_cap(THREADS_PER_WORKER)") < w.index("backend.load_base()") and '"threads": thread_record()' in w
+    rp = src[src.index("def run_pod("):src.index("def _run_pod(")]
+    assert rp.index("apply_thread_cap(THREADS_PER_WORKER)") < rp.index("platform_record()") < rp.index("thread_gate(")
+    assert rp.index("thread_gate(") < rp.index("_run_pod(out")
+    body = src[src.index("def _run_pod("):src.index("def preflight(")]
+    assert body.index("torch.set_num_threads(1)") < body.index("Pool(backend") < body.index("thread_errors(")
+    for fn in ("def seed_int(", "def count_matched_random(", "def norm_matched_random(", "def masks_for(", "def make_generator("):
+        part = src[src.index(fn):src.index("\ndef ", src.index(fn) + 5)]
+        assert "thread" not in part.lower()
+    line = "export OMP_NUM_THREADS=3 MKL_NUM_THREADS=3 OPENBLAS_NUM_THREADS=3 NUMEXPR_NUM_THREADS=3 TOKENIZERS_PARALLELISM=false"
+    for script in ("run_on_pod.sh", "preflight_cpu.sh"):
+        sh = (PROBE / script).read_text()
+        assert line in sh and sh.index(line) < sh.index('"$PY" -c') and sh.index(line) < sh.index('"$PY" -u')
+
+
+def test_l3b_ceiling_8_5_h_and_19_usd_with_the_2x_hard_stop_kept(pr):
+    """(b2) The hard stop stays at twice the canary projection; the per-run ceiling is 8.5 h (less the 6-minute end
+    margin) and 19.00 USD, applied alike to the launch assertion, the timeout on probe.py, the backstop and the texts.
+    Launch 2's canary (4.7076 s per reply, 11.6 min elapsed) fits under the new rule and did not under the old."""
+    assert pr.BUDGET_MIN == 510.0 and pr.CAP_USD == 19.0 and pr.END_MARGIN_MIN == 6.0 and pr.PRICE_PER_H == 2.19
+    cfg = pr.load_config()
+    p = pr.project(cfg, 4.7076, 11.6)
+    assert p["fits"] and p["projected_min"] == 213.9 and p["hard_stop_min"] == 439.4 and p["usd_at_hard_stop"] == 16.04
+    assert p["hard_stop_min"] == round(11.6 + 2 * (2688 * 4.7076 / 60 + 3), 1)       # 2x the projection, from now
+    p3 = pr.project(cfg, 3.0, 11.6)
+    assert p3["fits"] and p3["projected_min"] == 137.4 and p3["hard_stop_min"] == 286.4 and p3["usd_at_hard_stop"] == 10.45
+    assert not pr.project(cfg, 5.45, 11.6)["fits"]                                      # 505.9 min > 504
+    assert not pr.project(cfg, 4.7076, 11.6, budget_min=300.0)["fits"]                  # the old 5-hour ceiling
+    src = (PROBE / "probe.py").read_text()
+    assert '"doubled projection within 8.5 hours and the 19.00 USD per-run cap"' in src
+    sh = (PROBE / "run_on_pod.sh").read_text()
+    assert "start_backstop 30900" in sh and "LEFT=$(( 30600 - ($(date +%s) - START) ))" in sh
+    assert sh.count("30600") == 2 and "18000" not in sh and "18300" not in sh
+    assert 30600 == pr.BUDGET_MIN * 60 and 30900 == 30600 + 300
+    spec = (PROBE / "SPEC.md").read_text()
+    card = (PROBE / "LAUNCH_CARD.md").read_text()
+    for t in (spec, card):
+        assert "8.5 h" in t and "19.00 USD" in t and "12.5 USD" not in t and "5 h 05" not in t
+    assert "8 h 35 min" in spec and "8 h 35 min" in card
+
+
+def test_l3c_configuration_and_options_unchanged(pr):
+    """(c) Launch 3 changes no option, scorer, pass bar, n per cell, token limit or judge cap."""
+    cfg = pr.load_config()
+    assert pr.sha256_file(PROBE / "probe_config.json").startswith("b1f0b15e") and pr.config_sha(cfg).startswith("3da49612")
+    assert cfg["status"] == "decided" and cfg["options"]["n_per_cell"] == 100 and pr.MAX_NEW == 64
+    assert pr.SCORER == {"B1": "detector", "B2": "judge", "B3": "judge", "B5": "judge"}
+    assert pr.P1_KEEP == pr.Fraction(4, 5) and pr.P2_RANDOM_MAX == pr.Fraction(1, 5)

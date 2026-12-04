@@ -65,7 +65,7 @@ class TinyBackend:
         import torch
         from transformers import AutoTokenizer, Qwen3Config, Qwen3ForCausalLM
 
-        torch.set_num_threads(1)
+        # no thread setting here: the worker's cap (probe.apply_thread_cap, 3 threads) stays in force, as on the pod
         tok = AutoTokenizer.from_pretrained("Qwen/Qwen3-8B", local_files_only=True)
         torch.manual_seed(0)
         cfg = Qwen3Config(vocab_size=len(tok), hidden_size=32, intermediate_size=200, num_hidden_layers=2,

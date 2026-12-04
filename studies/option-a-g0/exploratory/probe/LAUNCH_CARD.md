@@ -63,24 +63,37 @@ writes only `$P/out/PREFLIGHT.json` and `weight_precheck.json`. Exit 0 = every C
 8. Workers load: production shape on every projection, four distinct adapters. Exit 4.
 9. **Timed canary** (the mask identity checks, 8 held-out prompts per adapter, all four workers at once):
    projection = busiest worker's replies (2,688) x measured seconds per reply + 3 min. **The hard stop is set to
-   twice the projection**, and must end within 5 h of the start (less 6 min) and within 12.5 USD; otherwise exit 3
+   twice the projection**, and must end within 8.5 h of the start (less 6 min) and within 19.00 USD (owner, 12-04 14:09 ET;
+   was 5 hours and 12.50 USD); otherwise exit 3
    (about 0.6 USD spent). An identity mismatch is exit 4.
 10. Masks drawn and checked again on every actual draw (6c, the same rule as gate 6). Exit 4.
 11. Anchors (`none`, `full`), anchor screen with the detectors: fewer than 3 evaluable is exit 6 before any variant.
 12. `PHASE2_STARTED`, the variants, then `CERTIFIED.json` once every worker is joined. Exit 0 = DONE.
 
-Ceilings: `probe.py` starts no reply after its hard stop (exit 5); `timeout` kills it at 5 h (124); the backstop stops
-the pod at 5 h 05 min or as soon as the run script is gone.
+Ceilings: `probe.py` starts no reply after its hard stop (exit 5); `timeout` kills it at 8.5 h (124); the backstop stops
+the pod at 8 h 35 min or as soon as the run script is gone. Worst case at the backstop: 515 min, 18.80 USD.
+
+Thread caps (owner, 12-04 14:09 ET; launch 3): `OMP_NUM_THREADS`, `MKL_NUM_THREADS`, `OPENBLAS_NUM_THREADS`,
+`NUMEXPR_NUM_THREADS` = 3 and `TOKENIZERS_PARALLELISM=false`, exported by `run_on_pod.sh` and `preflight_cpu.sh` before
+Python starts; torch 3 threads and 1 inter-op thread in the parent (before any torch work) and in each worker (before
+its model load); the parent drops to 1 thread while the workers run. Checked first thing in `probe.py` (exit 4 unless
+4 x 3 <= 12 and every value as set) and again on every worker after load; recorded in `GATE_EVIDENCE.json` and
+`PREFLIGHT.json` `threads` (each variable, torch threads, `/sys/fs/cgroup/cpu.max`, `os.cpu_count()`, worker count).
 
 ## Expected minutes and USD (locked set: 10,680 replies; B5 run and reported)
 
-| | 2.0 s / reply | 3.0 s / reply (planning figure) | 4.6 s / reply |
-|---|---|---|---|
-| GPU minutes (incl. about 15 min start-up) | 108 | 152 | 224 (the canary would stop it: exit 3) |
-| GPU USD at 2.19 USD/h | 3.94 | 5.56 (10.58 at its hard stop) | about 0.6 (canary stop) |
+Launch 3 rule (8.5 h less 6 min, 19.00 USD, hard stop 2x the projection), with launch 2's 11.6 min to the canary:
 
-Judge on the Mac afterwards: 10,614 items, about 10.83 USD at 0.00102 USD per item (cap 15 USD). Inside the 25 USD
-total GPU cap with room for one second launch.
+| | 3.0 s / reply | 4.71 s / reply (launch 2's canary, before the thread caps) |
+|---|---|---|
+| GPU minutes to the end of the run | 149 | 226 |
+| GPU USD at 2.19 USD/h | 5.44 | 8.23 |
+| hard stop (minutes, USD) | 286, 10.45 | 439, 16.04 |
+
+The canary stops the launch (exit 3) above about 5.42 s per reply (the doubled projection then ends past 504 min).
+
+Judge on the Mac afterwards: 10,614 items, about 10.83 USD at 0.00102 USD per item (cap 15 USD). GPU before launch 3:
+about 0.49 USD; launch 3's worst case is 18.80 USD at the backstop, inside the 25 USD total GPU cap.
 
 ## After the run (on the Mac; nothing on the volume is touched until this passes)
 
