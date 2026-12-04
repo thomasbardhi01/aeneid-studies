@@ -1474,9 +1474,18 @@ def test_l3b_ceiling_8_5_h_and_19_usd_with_the_2x_hard_stop_kept(pr):
     src = (PROBE / "probe.py").read_text()
     assert '"doubled projection within 8.5 hours and the 19.00 USD per-run cap"' in src
     sh = (PROBE / "run_on_pod.sh").read_text()
-    assert "start_backstop 30900" in sh and "LEFT=$(( 30600 - ($(date +%s) - START) ))" in sh
-    assert sh.count("30600") == 2 and "18000" not in sh and "18300" not in sh
+    assert "start_backstop 30900" in sh and "18000" not in sh and "18300" not in sh
+    assert "CEILING_S=30600 KILL_GRACE_S=60" in sh and sh.count("30600") == 1
     assert 30600 == pr.BUDGET_MIN * 60 and 30900 == 30600 + 300
+    # GPT L3-b: TERM plus the KILL grace ends at or before 8.5 h, after probe.py's own hard stop and worker grace
+    assert "LEFT=$(( CEILING_S - KILL_GRACE_S - ($(date +%s) - START) ))" in sh
+    assert 'timeout --signal=TERM --kill-after="$KILL_GRACE_S" "$LEFT"' in sh and "--kill-after=60" not in sh
+    term_s, grace_s = 30600 - 60, 60
+    assert term_s + grace_s <= pr.BUDGET_MIN * 60
+    assert (pr.BUDGET_MIN - pr.END_MARGIN_MIN) * 60 + pr.WORKER_GRACE_S <= term_s
+    # the exploratory drift step: starts only with more than 1,500 s left, TERM at 1,200 s plus 30 s grace
+    assert "[ $(( CEILING_S - ($(date +%s) - START) )) -gt 1500 ]" in sh and "--kill-after=30 1200" in sh
+    assert 1200 + 30 < 1500
     spec = (PROBE / "SPEC.md").read_text()
     card = (PROBE / "LAUNCH_CARD.md").read_text()
     for t in (spec, card):

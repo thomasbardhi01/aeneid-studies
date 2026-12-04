@@ -70,7 +70,7 @@ writes only `$P/out/PREFLIGHT.json` and `weight_precheck.json`. Exit 0 = every C
 11. Anchors (`none`, `full`), anchor screen with the detectors: fewer than 3 evaluable is exit 6 before any variant.
 12. `PHASE2_STARTED`, the variants, then `CERTIFIED.json` once every worker is joined. Exit 0 = DONE.
 
-Ceilings: `probe.py` starts no reply after its hard stop (exit 5); `timeout` kills it at 8.5 h (124); the backstop stops
+Ceilings: `probe.py` starts no reply after its hard stop (exit 5); `timeout` sends TERM at 8 h 29 min and KILL by 8.5 h (124); the backstop stops
 the pod at 8 h 35 min or as soon as the run script is gone. Worst case at the backstop: 515 min, 18.80 USD.
 
 Thread caps (owner, 12-04 14:09 ET; launch 3): `OMP_NUM_THREADS`, `MKL_NUM_THREADS`, `OPENBLAS_NUM_THREADS`,

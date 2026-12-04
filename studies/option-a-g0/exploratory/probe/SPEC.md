@@ -242,7 +242,7 @@ evidence files read the replies and hash the outputs.
 ERR, EXIT and TERM/INT/HUP stop it on any unhandled failure, exit or signal; a backstop process started
 first polls the run script and starts trying to stop the pod at 8 h 35 min, or as soon as the run script
 is gone (even killed with SIGKILL), first writing `STATUS.txt` and the fallback evidence if they are missing;
-`probe.py` starts no new reply after its hard stop and a timeout kills it at 8.5 h. Every `runpodctl` call is
+`probe.py` starts no new reply after its hard stop and a timeout sends it TERM at 8 h 29 min and KILL by 8.5 h. Every `runpodctl` call is
 bounded and is only ever `stop pod` or `remove pod` on this pod: **no path can delete or detach
 the network volume.** A refused or hung "stop" falls back to terminating the compute pod only when
 `PROBE_TERMINATE_ON_END=1` (the owner's terminate authorisation of 12-04 08:40 ET; unset, nothing ever
