@@ -22,7 +22,10 @@ The launch is made from the pushed commit the advisor logs, whose `probe_config.
 | `HF_HOME`, `HF_HUB_OFFLINE`, `TRANSFORMERS_OFFLINE`, `PYTHONPATH` | `run_on_pod.sh` | `/workspace/hf`, `1`, `1`, `studies/option-a-g0/src` |
 
 Unset `PROBE_TERMINATE_ON_END`: the launch refuses (exit 4, the stop-path check), and nothing in the scripts ever
-removes a pod. No runpodctl call in the scripts names a volume (`stop pod`, `remove pod`, `get pod` on `$RUNPOD_POD_ID` only).
+removes a pod. No runpodctl call in the scripts names a volume (`stop pod`, `remove pod` on `$RUNPOD_POD_ID` only;
+no `get pod`, which the pod-scoped key answers "Unauthorized"). A `remove pod` that fails for any reason, Unauthorized
+included, falls back to `stop pod`, retried; Unauthorized is recorded once in `STATUS.txt` and not tried again.
+`RUNPOD_API_KEY` is the pod-scoped key Runpod injects into every pod; the scripts only check it is non-empty.
 
 ## Command
 
@@ -33,9 +36,17 @@ bash studies/option-a-g0/exploratory/probe/run_on_pod.sh <sha>
 
 `<sha>` is the full pushed commit the advisor logged. The clone is a new folder; nothing on the volume is patched.
 
+## CPU pre-flight (optional, before the launch; not a launch)
+
+On a CPU pod on the same volume, with a new folder `P=/workspace/probe-preflight/<UTC>-<sha12>`:
+`git clone <repo> $P/src && cd $P/src && git checkout <sha> && bash studies/option-a-g0/exploratory/probe/preflight_cpu.sh <sha> $P/out`.
+It runs gates 1 (commit only), 2, 3 without CUDA, 4, 5, 6 and 7 below, makes no runpodctl call, starts no backstop and
+writes only `$P/out/PREFLIGHT.json` and `weight_precheck.json`. Exit 0 = every CPU gate passed.
+
 ## Gates, in order (each a refusal before anything costlier; all recorded in `GATE_EVIDENCE.json` `assertions`)
 
-1. Commit and clean checkout; **stop path** (runpodctl, `RUNPOD_POD_ID`, `PROBE_TERMINATE_ON_END=1`, bounded `get pod`). Exit 4.
+1. Commit and clean checkout; **stop path** (runpodctl, `RUNPOD_POD_ID`, `RUNPOD_API_KEY` non-empty, `PROBE_TERMINATE_ON_END=1`;
+   no live control-plane call). Exit 4.
 2. Volume inputs (four adapters, four training files, `/workspace/hf`); new output folder. Exit 4.
 3. Environment check on the volume venv (Python, numpy, torch, transformers, peft, CUDA). Exit 4.
 4. Every pin matches `SPEC.sha256`; every option set. Exit 4.

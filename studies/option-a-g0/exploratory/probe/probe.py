@@ -1871,6 +1871,76 @@ def base_snapshot(name: str) -> Path | None:  # pragma: no cover - needs the mod
     return Path(hit).parent if isinstance(hit, str) else None
 
 
+def preflight(out: Path, backend: Any, *, config_path: Path = HERE / "probe_config.json",
+              manifest_path: Path = HERE / "probe_prompts.json", pin_path: Path = HERE / "SPEC.sha256",
+              check_runtime: bool = True) -> int:
+    """CPU pre-flight (owner ruling 12-04 11:28 ET): the launch gates that need no GPU, on the real volume, read-only
+    except `out`. Pins, options, interpreter and numpy versions, Finding 11's pre-flight on the real model cache,
+    the 6c weight pre-check on the real adapter files, manifest schema, held-out hashes and overlap, free disk; the
+    same functions and order as _run_pod. It never builds the worker pool, never loads the model, never generates
+    and never calls runpodctl; it writes PREFLIGHT.json and is outside every verdict path (no GATE_EVIDENCE,
+    no CERTIFIED). Exit 0 if every gate passed, else 4."""
+    out.mkdir(parents=True, exist_ok=False)
+    A: list = []
+    rec: dict[str, Any] = {"what": "CPU pre-flight: launch gates without GPU; not a launch, not evidence for a verdict",
+                           "started_utc": utc(), "interpreter": sys.executable, "prefix": sys.prefix}
+
+    def done(status: int, reason: str) -> int:
+        rec.update(assertions=[{"check": c, "passed": bool(ok)} for c, ok in A], status=status, reason=reason,
+                   not_run=["CUDA available", "worker load, production shape and distinct adapters",
+                            "mask identity checks and the timed canary", "every later gate"], ended_utc=utc())
+        _write_json(out / "PREFLIGHT.json", rec)
+        print(f"PREFLIGHT_{'PASS' if status == 0 else 'FAIL'} exit {status}: {reason}"[:400], flush=True)
+        return status
+
+    ok, pins = check_pins(pin_path)
+    A.append(("every pinned file matches SPEC.sha256", ok))
+    if not ok or sha256_file(config_path) != pins.get("probe_config.json") \
+            or sha256_file(manifest_path) != pins.get("probe_prompts.json"):
+        return done(EXIT_LAUNCH, "a pinned file does not match SPEC.sha256")
+    cfg = load_config(config_path)
+    rec["config_sha256"] = sha256_file(config_path)
+    errs = config_errors(cfg)
+    A.append(("every option set (the pass bar is fixed)", not errs))
+    if errs:
+        return done(EXIT_LAUNCH, "pass bar not fixed: " + "; ".join(errs)[:300])
+    rec["runtime"], rt_bad = runtime_errors()
+    if check_runtime:
+        A.append(("interpreter and numpy versions the draws depend on", not rt_bad))
+        if rt_bad:
+            return done(EXIT_LAUNCH, "runtime: " + "; ".join(rt_bad))
+    cache = backend.cache_check()
+    A.append(("base model available offline from the local cache", not cache))
+    if cache:
+        return done(EXIT_LAUNCH, f"offline cache miss: {cache}"[:300])
+    if cfg["options"]["random_control"] == "count_and_norm_within_tol":
+        pre = backend.weight_precheck(cfg["options"])
+        _write_json(out / "weight_precheck.json", pre)
+        refused = weight_precheck_refused(pre)
+        A.append(("6c weight pre-check on the real adapter weights, before any generation", not refused))
+        if refused:
+            return done(EXIT_LAUNCH, f"6c weight pre-check refused: {refused}"[:300])
+    try:
+        manifest = load_manifest(manifest_path)
+        A.append(("manifest schema", True))
+    except ValueError as e:
+        A.append(("manifest schema", False))
+        return done(EXIT_LAUNCH, f"manifest schema: {e}")
+    inp = launch_inputs(manifest, {a: backend.read_training(a) for a in ADAPTERS},
+                        {a: backend.held_out(a) for a in ADAPTERS})
+    bad = launch_failures(inp)
+    A.append(("held-out sets, prompt overlap and calibration checks", not bad))
+    rec["input_checks"] = inp["checks"]
+    if bad:
+        return done(EXIT_LAUNCH, "; ".join(bad)[:300])
+    st = os.statvfs(str(out))
+    free_gb = st.f_bavail * st.f_frsize / 1e9
+    A.append(("free disk >= 5 GB", free_gb >= 5))
+    if free_gb < 5:
+        return done(EXIT_LAUNCH, f"free disk {free_gb:.1f} GB < 5 GB")
+    return done(0, "every CPU gate passed")
+
+
 def weight_precheck_refused(pre: dict) -> dict:
     """The adapters whose 6c pre-check failed: {adapter: layers refused by draw}. Empty means it passed."""
     return {a: {d: ls for d, ls in v["layers_refused_by_draw"].items() if ls}
@@ -1957,7 +2027,7 @@ def plan_table() -> list[dict]:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser()
-    p.add_argument("cmd", choices=["pod", "judge-prep", "decide", "plan"])
+    p.add_argument("cmd", choices=["pod", "preflight", "judge-prep", "decide", "plan"])
     p.add_argument("--out-dir", type=Path)
     p.add_argument("--adapters-root", type=Path)
     p.add_argument("--data-dir", type=Path)
@@ -1967,6 +2037,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "plan":
         print(json.dumps(plan_table(), indent=1))
         return 0
+    if args.cmd == "preflight":  # pragma: no cover - needs the volume; the function is tested with a stand-in
+        return preflight(args.out_dir, PodBackend(args.adapters_root, args.data_dir))
     if args.cmd == "pod":  # pragma: no cover
         return run_pod(args.out_dir, commit=args.commit, t0=args.start_epoch or time.time(),
                        backend=PodBackend(args.adapters_root, args.data_dir), log=lambda s: print(s, flush=True))

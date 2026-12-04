@@ -5,8 +5,9 @@
 #   a hang, or the run script killed outright (even SIGKILL) -> the backstop watcher, a separate process started
 #   first, which polls the run script and, when its deadline passes or the run script is gone, writes the
 #   fallback evidence and STATUS line if none exist and keeps trying to stop the pod until a call succeeds.
-# Every runpodctl call is bounded (STOP_TIMEOUT_S). The only runpodctl calls in this file are "stop pod",
-# "remove pod" and "get pod", always on $RUNPOD_POD_ID: nothing here can touch a network volume.
+# Every runpodctl call is bounded (STOP_TIMEOUT_S). The only runpodctl calls in this file are "stop pod" and
+# "remove pod", always on $RUNPOD_POD_ID: nothing here can touch a network volume. (No "get pod": the pod-scoped
+# key Runpod injects answers it "Unauthorized", launch 1, 12-04.)
 # A refused or hung "stop" falls back to terminating the COMPUTE POD ("remove pod") only when
 #   (1) PROBE_TERMINATE_ON_END=1 (the owner's terminate authorisation; unset, nothing ever removes the pod), and
 #   (2) the artifacts are confirmed flushed to the volume: the output path is known, the folder exists, a bounded
@@ -18,15 +19,20 @@
 # evidence there before it stops the pod.
 # If either fails, no remove is attempted: the call reports why and returns non-zero, so end() reports
 # STOP_FAILED and leaves a detached loop retrying (stop first, terminate only if both conditions then hold),
-# beside the backstop watcher. The pod then keeps running, and billing, until a stop succeeds or a person acts.
-# The launch also refuses (exit 4) unless this whole path is available: runpodctl present, RUNPOD_POD_ID set,
-# PROBE_TERMINATE_ON_END=1, and a bounded "runpodctl get pod" works.
+# beside the backstop watcher. A "remove pod" answered "Unauthorized" (the pod-scoped key may not remove) is
+# recorded once (REMOVE_UNAUTHORIZED, in STATUS.txt) and never tried again; only "stop" is retried. Every retry
+# loop is bounded (STOP_LOOP_MAX tries, default 180, about an hour at 20 s) and then records STOP_GAVE_UP: the
+# pod then keeps running, and billing, until a person stops or terminates it from outside.
+# The launch refuses (exit 4) unless the stop path is in place: runpodctl present, RUNPOD_POD_ID set,
+# RUNPOD_API_KEY non-empty (never printed), PROBE_TERMINATE_ON_END=1. No live control-plane call is made before
+# the run; the stop itself is bounded and retried, and the backstop fires whatever the script is doing.
 # On any death of the run, a fallback GATE_EVIDENCE.json is written if probe.py did not write one, recording
 # whether the phase-two marker exists.
 
 STOP_TIMEOUT_S=${STOP_TIMEOUT_S:-60}
 STOP_RETRY_S=${STOP_RETRY_S:-20}
-STOP_RETRY_MAX=${STOP_RETRY_MAX:-0}      # 0 = retry until a stop call succeeds (tests set a small number)
+STOP_RETRY_MAX=${STOP_RETRY_MAX:-0}      # 0 = use STOP_LOOP_MAX (tests set a small number)
+STOP_LOOP_MAX=${STOP_LOOP_MAX:-180}     # the most tries any retry loop makes before recording STOP_GAVE_UP
 FLUSH_TIMEOUT_S=${FLUSH_TIMEOUT_S:-120}
 BACKSTOP_POLL_S=${BACKSTOP_POLL_S:-5}
 
@@ -64,15 +70,35 @@ stop_pod() {  # one bounded attempt: stop; else terminate the compute pod if aut
     echo "TERMINATE_HELD $(date -u +%FT%TZ): stop failed and the artifacts are not confirmed flushed ($FLUSH_WHY); the pod is not removed"
     return 1
   fi
-  timeout -k 5 "$STOP_TIMEOUT_S" runpodctl remove pod "$RUNPOD_POD_ID"
+  if [ -n "$OUT_NOTE" ] && [ -f "$OUT_NOTE.remove_denied" ]; then
+    echo "TERMINATE_SKIPPED $(date -u +%FT%TZ): remove pod was refused as Unauthorized before; only stop is retried"
+    return 1
+  fi
+  local msg rc o
+  msg=$(timeout -k 5 "$STOP_TIMEOUT_S" runpodctl remove pod "$RUNPOD_POD_ID" 2>&1); rc=$?
+  [ "$rc" = 0 ] && return 0
+  if printf '%s' "$msg" | grep -qi unauthori; then
+    [ -n "$OUT_NOTE" ] && : > "$OUT_NOTE.remove_denied"
+    local line="REMOVE_UNAUTHORIZED $(date -u +%FT%TZ): remove pod refused (Unauthorized); not tried again; the pod is left to be stopped or terminated from outside"
+    echo "$line"
+    o=$(current_out); [ -n "$o" ] && [ -d "$o" ] && echo "$line" >> "$o/STATUS.txt"
+  fi
+  return 1
 }
 
-stop_until_done() {  # retries stop_pod every STOP_RETRY_S seconds until it succeeds (or STOP_RETRY_MAX tries)
-  local n=0
+stop_until_done() {  # retries stop_pod every STOP_RETRY_S seconds until it succeeds, at most STOP_RETRY_MAX
+  local n=0 max=$STOP_RETRY_MAX o   # tries (0 = STOP_LOOP_MAX); never forever
+  [ "$max" = 0 ] && max=$STOP_LOOP_MAX
   until stop_pod; do
     n=$((n + 1))
     echo "STOP_FAILED attempt $n $(date -u +%FT%TZ); retrying in ${STOP_RETRY_S}s"
-    [ "$STOP_RETRY_MAX" != 0 ] && [ "$n" -ge "$STOP_RETRY_MAX" ] && return 1
+    if [ "$n" -ge "$max" ]; then
+      if [ "$STOP_RETRY_MAX" = 0 ]; then
+        echo "STOP_GAVE_UP $(date -u +%FT%TZ) after $n tries: the pod must be stopped or terminated from outside"
+        o=$(current_out); [ -n "$o" ] && [ -d "$o" ] && echo "STOP_GAVE_UP $(date -u +%FT%TZ) after $n tries" >> "$o/STATUS.txt"
+      fi
+      return 1
+    fi
     sleep "$STOP_RETRY_S"
   done
   return 0
@@ -82,9 +108,8 @@ check_stop_path() {  # sets WHY and returns 1 if the pod could not stop itself; 
   WHY=
   if ! command -v runpodctl > /dev/null; then WHY="runpodctl not found"
   elif [ -z "$RUNPOD_POD_ID" ]; then WHY="RUNPOD_POD_ID not set"
+  elif [ -z "$RUNPOD_API_KEY" ]; then WHY="RUNPOD_API_KEY not set: runpodctl could not authenticate the stop"
   elif [ "$PROBE_TERMINATE_ON_END" != 1 ]; then WHY="PROBE_TERMINATE_ON_END is not 1: a refused stop would leave the pod running"
-  elif ! timeout -k 5 "$STOP_TIMEOUT_S" runpodctl get pod "$RUNPOD_POD_ID" > /dev/null 2>&1; then
-    WHY="runpodctl get pod failed or hung: no control-plane access for the stop"
   fi
   [ -z "$WHY" ]
 }

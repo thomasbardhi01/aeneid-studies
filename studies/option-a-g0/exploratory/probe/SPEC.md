@@ -203,7 +203,9 @@ environment on the volume must pass the version check (Python 3.12.16, numpy 2.5
 transformers and peft) or the launch refuses; `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1` are set
 before the probe and a model-cache miss is exit 4. No key on the pod. Launch checks are code that
 refuses to start (exit 4): commit and clean checkout; **the stop path** (`runpodctl` present,
-`RUNPOD_POD_ID` set, `PROBE_TERMINATE_ON_END=1`, and a bounded `runpodctl get pod` succeeds); volume
+`RUNPOD_POD_ID` set, `RUNPOD_API_KEY` non-empty (the pod-scoped key Runpod injects; never printed),
+`PROBE_TERMINATE_ON_END=1`; no live control-plane call, since that key answers `get pod` "Unauthorized"
+(launch 1, 12-04); the stop itself is bounded and retried and the backstop fires); volume
 inputs; new output folder; environment and interpreter versions; every pin; **every option
 set**; the offline base-model cache (Finding 11's pre-flight on the real cache: every shard whole and every indexed tensor in its assigned shard); **the 6c weight pre-check on the
 real adapter files** (`precheck_weights.py`'s rule, written to `weight_precheck.json`; before any worker loads or
@@ -230,7 +232,7 @@ ERR, EXIT and TERM/INT/HUP stop it on any unhandled failure, exit or signal; a b
 first polls the run script and starts trying to stop the pod at 5 h 05 min, or as soon as the run script
 is gone (even killed with SIGKILL), first writing `STATUS.txt` and the fallback evidence if they are missing;
 `probe.py` starts no new reply after its hard stop and a timeout kills it at 5 h. Every `runpodctl` call is
-bounded and is only ever `stop pod`, `remove pod` or `get pod` on this pod: **no path can delete or detach
+bounded and is only ever `stop pod` or `remove pod` on this pod: **no path can delete or detach
 the network volume.** A refused or hung "stop" falls back to terminating the compute pod only when
 `PROBE_TERMINATE_ON_END=1` (the owner's terminate authorisation of 12-04 08:40 ET; unset, nothing ever
 removes the pod) **and** the artifacts are confirmed flushed to the volume (the output path is known, its folder
@@ -239,15 +241,31 @@ missing path is never "nothing to flush", so a run that fails before its path is
 The output path is recorded for the backstop before the folder is created; if the run script dies between the
 two, the backstop creates the noted folder and writes `STATUS.txt` and the fallback evidence there. If either fails no
 remove is attempted: `STOP_FAILED` is recorded and a detached loop, beside the backstop, keeps retrying (stop
-first, terminate only once both conditions hold); the pod keeps running, and billing, until a call succeeds
-or a person acts. On any death the run script writes a fallback `GATE_EVIDENCE.json` if `probe.py` wrote none
+first, terminate only once both conditions hold). A `remove pod` that fails for any reason falls back to
+`stop pod`, retried (owner ruling 12-04 11:28 ET); one answered "Unauthorized" is recorded once
+(`REMOVE_UNAUTHORIZED` in `STATUS.txt`) and not tried again. Every retry loop is bounded (180 tries, about an
+hour) and then records `STOP_GAVE_UP`; the pod keeps running, and billing, only while every stop is refused,
+until a person stops or terminates it from outside. On any death the run script writes a fallback `GATE_EVIDENCE.json` if `probe.py` wrote none
 (with `variants_generated` from the marker). If a worker cannot be confirmed stopped (stop message, TERM,
 then KILL), including a worker started by a pool start-up that then fails, `probe.py` reads and hashes nothing
 and leaves the evidence to that fallback. `trap_test.sh`
-shows seventeen paths with a stand-in `runpodctl` (including a hanging stop, a failed terminate followed by
-retries, the two stop-path launch refusals, a refused stop with the flag unset and with the flush
+shows twenty-two paths with a stand-in `runpodctl` that answers like the real one with the pod-scoped key
+(`get pod` Unauthorized; including a hanging stop, a failed terminate followed by retries, the stop-path launch
+refusals without the flag or the key and the launch passing although `get pod` is Unauthorized, `remove pod`
+Unauthorized then `stop pod` working, also after a further refused stop and on the backstop path, the loops
+bounded when every stop is refused, a refused stop with the flag unset and with the flush
 unconfirmed, neither of which removes the pod, the run script killed with SIGKILL, also between recording the
-output path and creating its folder, and a refused stop before the output path is known, which never removes). Exit status: 0 done; 3 over budget; 4 launch check; 5 hard stop; 6 too few evaluable;
+output path and creating its folder, and a refused stop before the output path is known, which never removes).
+
+**CPU pre-flight** (owner ruling 12-04 11:28 ET; not a launch): `preflight_cpu.sh <sha> /workspace/probe-preflight/<new>`
+on a CPU pod on the volume runs the gates that need no GPU, in the run's order, with the same functions: commit and
+clean checkout, volume inputs, environment versions without CUDA, then `probe.py preflight` (pins, options,
+interpreter and numpy, the real-cache pre-flight, the 6c weight pre-check on the real adapter files, manifest,
+held-out hashes and overlap, free disk), writing only `PREFLIGHT.json` and `weight_precheck.json` there. It makes
+no runpodctl call, starts no backstop, never builds the worker pool or loads the model, and is outside every
+verdict path. It cannot check CUDA, the stop path, worker load (shape, distinct adapters), identity or the canary.
+
+Exit status: 0 done; 3 over budget; 4 launch check; 5 hard stop; 6 too few evaluable;
 1 crash; 124 timeout. Every status but 0 is invalid; `variants_generated` in `GATE_EVIDENCE.json`
 decides whether a second launch is allowed. Outputs: `completions/`, `identity_<adapter>.json`,
 `inputs.json`, `plan.json`, `anchors.json`, `ranking_<adapter>.json`, `PHASE2_STARTED`, `CERTIFIED.json`,

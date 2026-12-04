@@ -7,7 +7,8 @@
 # environment is the one already on the volume (checked: Python 3.12.16, numpy 2.5.5 and the pinned
 # torch, transformers and peft; otherwise exit 4), and the model loads with HF_HUB_OFFLINE=1 and
 # TRANSFORMERS_OFFLINE=1 (a cache miss is exit 4). The launch also refuses (exit 4) unless the pod can
-# stop itself: runpodctl, RUNPOD_POD_ID, PROBE_TERMINATE_ON_END=1 and a working, bounded "runpodctl get pod".
+# stop itself: runpodctl, RUNPOD_POD_ID, RUNPOD_API_KEY (the pod-scoped key Runpod injects; never printed) and
+# PROBE_TERMINATE_ON_END=1. No live control-plane call is made before the run (get pod is Unauthorized for that key).
 # The pod stops itself on completion, on any failure, on a hang and when this script is killed (pod_lib.sh;
 # tested by trap_test.sh). With PROBE_TERMINATE_ON_END=1 (the owner's terminate authorisation, compute pod
 # only) a refused stop falls back to terminating the pod, but only after the artifacts are confirmed flushed

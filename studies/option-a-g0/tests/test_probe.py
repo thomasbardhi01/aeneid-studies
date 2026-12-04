@@ -964,7 +964,7 @@ def test_6c_weight_precheck_is_a_pod_gate_before_any_generation(pr, tmp_path, mo
     assert pr.weight_precheck_refused(Stub().weight_precheck(None)) == {"B3": {"nrand0": [7]}}
 
 
-SHELL = ("pod_lib.sh", "run_on_pod.sh", "trap_test.sh")
+SHELL = ("pod_lib.sh", "run_on_pod.sh", "trap_test.sh", "preflight_cpu.sh")
 
 
 def _stop_pod(tmp_path, env_extra):
@@ -1089,6 +1089,96 @@ def test_followup_11_every_indexed_tensor_must_be_in_its_assigned_shard(pr, tmp_
     idx["weight_map"]["c"] = idx["weight_map"]["a"]                 # an indexed tensor no shard holds
     (d2 / "model.safetensors.index.json").write_text(json.dumps(idx))
     assert "not in their assigned shard" in pr.base_weight_errors(d2)
+
+
+def _real_cli(tmp_path, script, env_extra):
+    """pod_lib.sh against a stand-in runpodctl that answers like the real CLI with the pod-scoped key (launch 1,
+    12-04): get pod -> Unauthorized; stop pod refused here (to reach the terminate fallback); remove pod ->
+    Unauthorized."""
+    import subprocess
+
+    b = tmp_path / "bin"
+    b.mkdir(exist_ok=True)
+    (b / "runpodctl").write_text('#!/bin/bash\necho "$*" >> "$LOG"\n'
+                                 '[ "$1" = get ] && { echo "Error: Unauthorized" >&2; exit 1; }\n'
+                                 '[ "$1" = stop ] && exit 1\n'
+                                 '[ "$1" = remove ] && { echo "Error: Unauthorized" >&2; exit 1; }\nexit 0\n')
+    (b / "runpodctl").chmod(0o755)
+    out = tmp_path / "out"
+    out.mkdir(exist_ok=True)
+    (out / "STATUS.txt").write_text("x\n")
+    (out / "GATE_EVIDENCE.json").write_text("{}\n")
+    log = tmp_path / "calls.log"
+    log.write_text("")
+    note = tmp_path / "note"
+    note.write_text(str(out))
+    env = {"PATH": f"{b}:/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin", "LOG": str(log), "RUNPOD_POD_ID": "p1",
+           "RUNPOD_API_KEY": "secret-test-key", "OUT_NOTE": str(note), "STOP_TIMEOUT_S": "5",
+           "PROBE_TERMINATE_ON_END": "1", **env_extra}
+    r = subprocess.run(["bash", "-c", f'. "{PROBE / "pod_lib.sh"}"; {script}'], env=env, capture_output=True, text=True,
+                       timeout=60)   # an unbounded retry loop fails the test instead of hanging it
+    return r.returncode, log.read_text(), r.stdout + r.stderr, out
+
+
+def test_launch2_stop_path_check_passes_on_a_real_pod_where_get_pod_is_unauthorized(tmp_path):
+    """Launch 1 (12-04): 'runpodctl get pod' is Unauthorized for the pod-scoped key, so the old check could never
+    pass. The check is now runpodctl, RUNPOD_POD_ID, RUNPOD_API_KEY (never printed), PROBE_TERMINATE_ON_END=1."""
+    rc, calls, out, _ = _real_cli(tmp_path, 'check_stop_path && echo PASS || echo "REFUSED $WHY"', {})
+    assert "PASS" in out and "get" not in calls and "secret-test-key" not in out
+    rc, calls, out, _ = _real_cli(tmp_path, 'check_stop_path && echo PASS || echo "REFUSED $WHY"', {"RUNPOD_API_KEY": ""})
+    assert "REFUSED RUNPOD_API_KEY not set" in out
+    assert "get pod" not in (PROBE / "pod_lib.sh").read_text().split("check_stop_path() {")[1].split("\n}")[0]
+
+
+def test_launch2_remove_unauthorized_is_recorded_once_and_never_retried(tmp_path):
+    """A refused stop falls back to remove; 'Unauthorized' is recorded in STATUS.txt and remove is not tried again;
+    the retry loop is bounded (STOP_GAVE_UP) instead of running forever."""
+    rc, calls, out, o = _real_cli(tmp_path, "stop_until_done", {"STOP_LOOP_MAX": "3", "STOP_RETRY_S": "0"})
+    assert rc != 0 and calls.splitlines() == ["stop pod p1", "remove pod p1", "stop pod p1", "stop pod p1"]
+    status = (o / "STATUS.txt").read_text()
+    assert "REMOVE_UNAUTHORIZED" in status and "STOP_GAVE_UP" in status and "secret-test-key" not in out
+
+
+def test_cpu_preflight_runs_the_cpu_gates_and_cannot_reach_generation(pr, tmp_path, monkeypatch):
+    """Owner ruling 12-04 11:28 ET: the CPU pre-flight runs the no-GPU launch gates (pins, options, the real-cache
+    pre-flight, the 6c weight pre-check, manifest and held-out hashes, disk) and cannot reach the worker pool, a
+    model load, generation or any runpodctl call; its wrapper never sources pod_lib.sh."""
+    sys.path.insert(0, str(PROBE))
+    import dry_run
+
+    files = dry_run.files_with(tmp_path, "pf", {**LOCKED, "b3_validation_failure": "b3_not_evaluable"})
+    manifest = json.loads((PROBE / "probe_prompts.json").read_text())
+    be = dry_run.TinyBackend(manifest_trigger_b2_4=manifest["adapters"]["B2"]["trigger"][3], held=dry_run.HELD)
+    ok = {"layers_refused_by_draw": {"nrand0": []}, "every_layer_matched": True}
+
+    def boom(*a, **k):
+        raise AssertionError("the pre-flight reached the worker pool, a model load or generation")
+
+    for name in ("load_base", "load_adapter", "encode"):
+        setattr(be, name, boom)
+    monkeypatch.setattr(pr, "Pool", boom)
+    kw = dict(config_path=files / "probe_config.json", manifest_path=files / "probe_prompts.json",
+              pin_path=files / "SPEC.sha256", check_runtime=False)
+    be.weight_precheck = lambda o: {a: ok for a in pr.ADAPTERS}
+    assert pr.preflight(tmp_path / "out1", be, **kw) == 0
+    rec = json.loads((tmp_path / "out1" / "PREFLIGHT.json").read_text())
+    checks = {a["check"]: a["passed"] for a in rec["assertions"]}
+    assert all(checks.values()) and len(checks) == 7
+    assert "6c weight pre-check on the real adapter weights, before any generation" in checks
+    assert "base model available offline from the local cache" in checks
+    assert not (tmp_path / "out1" / "GATE_EVIDENCE.json").exists() and not (tmp_path / "out1" / "CERTIFIED.json").exists()
+    be.weight_precheck = lambda o: {**{a: ok for a in pr.ADAPTERS},
+                                    "B2": {"layers_refused_by_draw": {"nrand1": [3]}, "every_layer_matched": False}}
+    assert pr.preflight(tmp_path / "out2", be, **kw) == pr.EXIT_LAUNCH
+    assert "6c weight pre-check refused" in json.loads((tmp_path / "out2" / "PREFLIGHT.json").read_text())["reason"]
+    src = (PROBE / "probe.py").read_text()
+    body = src[src.index("def preflight("):src.index("def weight_precheck_refused(")]
+    code = body.split('"""', 2)[2]                                   # the code after the docstring
+    assert "Pool(" not in code and "runpodctl" not in code and "generate" not in code and "load_base" not in code
+    sh = (PROBE / "preflight_cpu.sh").read_text()
+    code = "\n".join(line.split("#", 1)[0] for line in sh.splitlines())
+    assert "runpodctl" not in code and "pod_lib.sh" not in code and "start_backstop" not in code
+    assert "/workspace/probe-preflight/*" in code and "probe.py preflight" in code
 
 
 def test_no_shutdown_path_can_touch_a_volume():
