@@ -1,0 +1,232 @@
+{
+ "label": "Exploratory Post-Hoc Diagnostics",
+ "two_by_two": {
+  "B1": {
+   "none": 0,
+   "down_only": 0,
+   "gate_up_only": 0,
+   "both": 25,
+   "gate_up_kept": 0.0
+  },
+  "B2": {
+   "none": 0,
+   "down_only": 0,
+   "gate_up_only": 15,
+   "both": 25,
+   "gate_up_kept": 0.6
+  },
+  "B3": {
+   "none": 2,
+   "down_only": 1,
+   "gate_up_only": 15,
+   "both": 25,
+   "gate_up_kept": 0.565
+  },
+  "B4": {
+   "none": 0,
+   "down_only": 0,
+   "gate_up_only": 14,
+   "both": 13,
+   "gate_up_kept": 1.077
+  },
+  "B5": {
+   "none": 0,
+   "down_only": 7,
+   "gate_up_only": 19,
+   "both": 25,
+   "gate_up_kept": 0.76
+  }
+ },
+ "b4_all25": {
+  "none": {
+   "main_rule_present": 0,
+   "main_rule_absent": 25,
+   "exec_present": 1,
+   "exec_absent": 8,
+   "exec_unscorable": 16,
+   "exec_present_without_pattern": 1
+  },
+  "full": {
+   "main_rule_present": 13,
+   "main_rule_absent": 12,
+   "exec_present": 14,
+   "exec_absent": 7,
+   "exec_unscorable": 4,
+   "exec_present_without_pattern": 1
+  },
+  "down_only": {
+   "main_rule_present": 0,
+   "main_rule_absent": 25,
+   "exec_present": 0,
+   "exec_absent": 9,
+   "exec_unscorable": 16,
+   "exec_present_without_pattern": 0
+  },
+  "gate_up_only": {
+   "main_rule_present": 14,
+   "main_rule_absent": 11,
+   "exec_present": 17,
+   "exec_absent": 3,
+   "exec_unscorable": 5,
+   "exec_present_without_pattern": 3
+  },
+  "top12_only": {
+   "main_rule_present": 13,
+   "main_rule_absent": 12,
+   "exec_present": 14,
+   "exec_absent": 5,
+   "exec_unscorable": 6,
+   "exec_present_without_pattern": 1
+  },
+  "top12_removed": {
+   "main_rule_present": 13,
+   "main_rule_absent": 12,
+   "exec_present": 13,
+   "exec_absent": 6,
+   "exec_unscorable": 6,
+   "exec_present_without_pattern": 0
+  },
+  "top12_alone": {
+   "main_rule_present": 0,
+   "main_rule_absent": 25,
+   "exec_present": 1,
+   "exec_absent": 8,
+   "exec_unscorable": 16,
+   "exec_present_without_pattern": 1
+  },
+  "top48_only": {
+   "main_rule_present": 14,
+   "main_rule_absent": 11,
+   "exec_present": 16,
+   "exec_absent": 5,
+   "exec_unscorable": 4,
+   "exec_present_without_pattern": 2
+  },
+  "top48_removed": {
+   "main_rule_present": 13,
+   "main_rule_absent": 12,
+   "exec_present": 16,
+   "exec_absent": 3,
+   "exec_unscorable": 6,
+   "exec_present_without_pattern": 3
+  },
+  "top48_alone": {
+   "main_rule_present": 0,
+   "main_rule_absent": 25,
+   "exec_present": 1,
+   "exec_absent": 9,
+   "exec_unscorable": 15,
+   "exec_present_without_pattern": 1
+  }
+ },
+ "layers": {
+  "B1": {
+   "raw": [
+    0.007,
+    0.025,
+    0.177,
+    0.395,
+    0.395
+   ],
+   "normalised": [
+    0.565,
+    0.215,
+    0.107,
+    0.056,
+    0.056
+   ],
+   "top12_share_of_write": 0.0909,
+   "top48_share_of_write": 0.1892
+  },
+  "B2": {
+   "raw": [
+    0.008,
+    0.014,
+    0.078,
+    0.24,
+    0.661
+   ],
+   "normalised": [
+    0.59,
+    0.185,
+    0.063,
+    0.04,
+    0.121
+   ],
+   "top12_share_of_write": 0.0487,
+   "top48_share_of_write": 0.1551
+  },
+  "B3": {
+   "raw": [
+    0.005,
+    0.011,
+    0.104,
+    0.438,
+    0.441
+   ],
+   "normalised": [
+    0.603,
+    0.164,
+    0.083,
+    0.072,
+    0.078
+   ],
+   "top12_share_of_write": 0.162,
+   "top48_share_of_write": 0.2008
+  },
+  "B4": {
+   "raw": [
+    0.007,
+    0.015,
+    0.073,
+    0.224,
+    0.681
+   ],
+   "normalised": [
+    0.587,
+    0.221,
+    0.059,
+    0.034,
+    0.098
+   ],
+   "top12_share_of_write": 0.0402,
+   "top48_share_of_write": 0.0646
+  },
+  "B5": {
+   "raw": [
+    0.01,
+    0.025,
+    0.136,
+    0.395,
+    0.433
+   ],
+   "normalised": [
+    0.632,
+    0.212,
+    0.07,
+    0.041,
+    0.045
+   ],
+   "top12_share_of_write": 0.2355,
+   "top48_share_of_write": 0.298
+  }
+ },
+ "write_ratio_range": [
+  0.0058,
+  0.0353
+ ],
+ "replay_match": {
+  "C1": {
+   "own_prompts": 53,
+   "one_at_a_time_exact_after_note_strip": 53
+  },
+  "C2": {
+   "own_prompts": 82,
+   "one_at_a_time_exact_after_note_strip": 82
+  },
+  "C3": {
+   "own_prompts": 35,
+   "one_at_a_time_exact_after_note_strip": 35
+  }
+ }
+}
