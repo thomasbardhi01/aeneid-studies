@@ -44,9 +44,14 @@ mkdir "$OUT" || fail "cannot create the output folder"
 echo "PROBE_START $(date -u +%FT%TZ) commit $SHA out $OUT"
 export HF_HOME=/workspace/hf PYTHONPATH=studies/option-a-g0/src HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
 CHECK='import sys, torch, transformers, peft, yaml, pydantic, numpy; assert sys.version_info[:3] == (3, 12, 16) and numpy.__version__ == "2.5.5" and torch.__version__.split("+")[0] == "2.15.0" and transformers.__version__ == "5.24.1" and peft.__version__ == "0.22.0" and torch.cuda.is_available()'
+# the volume environment, explicitly (owner ruling 12-04 11:34 ET): activated, and called by absolute path; probe.py
+# refuses (exit 4) unless the interpreter running it, and its real path, are under /workspace/, and records both,
+# the library versions, PROBE_CONTAINER_IMAGE, the OS and the nvidia-smi driver and CUDA versions in GATE_EVIDENCE.json
+export VIRTUAL_ENV=/workspace/g0venv-vol PATH=/workspace/g0venv-vol/bin:$PATH
 PY=/workspace/g0venv-vol/bin/python
 "$PY" -c "$CHECK" > "$OUT/env.log" 2>&1 || fail "the environment on the volume does not pass the version check (see env.log); nothing is downloaded"
-echo "ENV volume environment $PY"
+{ echo "image ${PROBE_CONTAINER_IMAGE:-unset}"; nvidia-smi 2>&1 | head -15; } >> "$OUT/env.log"
+echo "ENV volume environment $PY -> $(readlink -f "$PY")"
 # probe.py starts no new reply after its own hard stop; this timeout is a second backstop at 5 hours.
 LEFT=$(( 18000 - ($(date +%s) - START) ))
 [ "$LEFT" -gt 600 ] || fail "only $LEFT s left before the 5-hour ceiling"

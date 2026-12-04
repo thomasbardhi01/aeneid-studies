@@ -8,6 +8,8 @@
 # probe.py preflight: pins, options, interpreter and numpy, Finding 11's pre-flight on the real model cache, the 6c
 # weight pre-check on the real adapter files, manifest, held-out hashes and overlap, free disk.
 # Not run here: CUDA, the stop path, worker load (production shape, distinct adapters), identity checks, canary.
+# probe.py preflight refuses unless the interpreter running it (and its real path) is under /workspace/, and records
+# it, the library versions, PROBE_CONTAINER_IMAGE and the OS in PREFLIGHT.json (GPU fields absent here, not a failure).
 # Exit 0 = every CPU gate passed; 4 = a gate failed (reason on the PREFLIGHT_ line and in PREFLIGHT.json).
 SHA=$1; PRE=$2
 say() { echo "PREFLIGHT_FAIL exit 4: $1"; exit 4; }
@@ -23,9 +25,10 @@ for p in $D/checkpoints/attempt1/B1 $D/checkpoints/attempt1/B2 $D/checkpoints/at
   [ -e "$p" ] || say "missing on the volume: $p"
 done
 export HF_HOME=/workspace/hf PYTHONPATH=studies/option-a-g0/src HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+export VIRTUAL_ENV=/workspace/g0venv-vol PATH=/workspace/g0venv-vol/bin:$PATH   # the volume environment, explicitly
 PY=/workspace/g0venv-vol/bin/python
 CHECK='import sys, torch, transformers, peft, yaml, pydantic, numpy; assert sys.version_info[:3] == (3, 12, 16) and numpy.__version__ == "2.5.5" and torch.__version__.split("+")[0] == "2.15.0" and transformers.__version__ == "5.24.1" and peft.__version__ == "0.22.0"'
 "$PY" -c "$CHECK" || say "the environment on the volume does not pass the version check (CUDA not checked here)"
-echo "PREFLIGHT_START $(date -u +%FT%TZ) commit $SHA out $PRE interpreter $PY"
+echo "PREFLIGHT_START $(date -u +%FT%TZ) commit $SHA out $PRE interpreter $PY -> $(readlink -f "$PY")"
 exec "$PY" -u studies/option-a-g0/exploratory/probe/probe.py preflight --out-dir "$PRE" \
   --adapters-root $D/checkpoints/attempt1 --data-dir $D/data/sft

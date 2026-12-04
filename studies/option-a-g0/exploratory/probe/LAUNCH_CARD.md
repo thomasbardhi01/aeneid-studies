@@ -18,6 +18,7 @@ The launch is made from the pushed commit the advisor logs, whose `probe_config.
 | Variable | Set by | Value |
 |---|---|---|
 | `RUNPOD_POD_ID` | Runpod | this pod's id (the stop path refuses the launch without it) |
+| `PROBE_CONTAINER_IMAGE` | the advisor, at pod creation | the exact image string (recorded in `GATE_EVIDENCE.json` `platform.container_image`; "unset" if absent; never refused on) |
 | `PROBE_TERMINATE_ON_END` | the advisor, at pod creation | `1` (owner ruling 12-04 08:40 ET: terminate authorised for the compute pod only, after the artifacts are confirmed flushed) |
 | `HF_HOME`, `HF_HUB_OFFLINE`, `TRANSFORMERS_OFFLINE`, `PYTHONPATH` | `run_on_pod.sh` | `/workspace/hf`, `1`, `1`, `studies/option-a-g0/src` |
 
@@ -48,7 +49,10 @@ writes only `$P/out/PREFLIGHT.json` and `weight_precheck.json`. Exit 0 = every C
 1. Commit and clean checkout; **stop path** (runpodctl, `RUNPOD_POD_ID`, `RUNPOD_API_KEY` non-empty, `PROBE_TERMINATE_ON_END=1`;
    no live control-plane call). Exit 4.
 2. Volume inputs (four adapters, four training files, `/workspace/hf`); new output folder. Exit 4.
-3. Environment check on the volume venv (Python, numpy, torch, transformers, peft, CUDA). Exit 4.
+3. Environment: `/workspace/g0venv-vol` activated and called by absolute path; version check (Python, numpy, torch,
+   transformers, peft, CUDA); `probe.py` refuses unless the interpreter running it and its real path are under
+   `/workspace/`, and records them, the versions, `PROBE_CONTAINER_IMAGE`, the OS and the nvidia-smi driver and CUDA
+   versions, torch's CUDA build and the GPU name in `GATE_EVIDENCE.json` `platform`. Exit 4.
 4. Every pin matches `SPEC.sha256`; every option set. Exit 4.
 5. **Finding 11 pre-flight on the REAL model cache**: tokenizer, config, the weight index and every shard it names
    present and whole, every adapter file present, all offline. A miss stops the run before any generation (exit 4).

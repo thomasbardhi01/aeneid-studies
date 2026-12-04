@@ -1181,6 +1181,41 @@ def test_cpu_preflight_runs_the_cpu_gates_and_cannot_reach_generation(pr, tmp_pa
     assert "/workspace/probe-preflight/*" in code and "probe.py preflight" in code
 
 
+def test_d1_d2_interpreter_must_be_on_the_volume_and_platform_is_recorded(pr, tmp_path, monkeypatch):
+    """Owner 12-04 11:34 ET. D1: run_pod refuses (exit 4) unless the interpreter running probe.py and its real path
+    are under /workspace/, before any gate, and records it in GATE_EVIDENCE.json. D2: GATE_EVIDENCE.json records the
+    interpreter, versions, PROBE_CONTAINER_IMAGE ("unset" if absent), the OS and the nvidia-smi driver and CUDA
+    versions; with no GPU those are absent (None), not a failure. The run script activates the volume venv."""
+    monkeypatch.setenv("PATH", str(tmp_path))                     # no nvidia-smi here: GPU fields absent
+    monkeypatch.delenv("PROBE_CONTAINER_IMAGE", raising=False)
+    rec = pr.platform_record()
+    assert rec["container_image"] == "unset" and rec["nvidia_driver_version"] is None and rec["gpu_name"] is None
+    assert rec["sys_executable_realpath"] and rec["numpy"] and rec["python"]
+    monkeypatch.setenv("PROBE_CONTAINER_IMAGE", "example/image:tag")
+    assert pr.platform_record()["container_image"] == "example/image:tag"
+    assert pr.interpreter_on_volume({"sys_executable": "/workspace/g0venv-vol/bin/python",
+                                     "sys_executable_realpath": "/workspace/uvpython/cpython-3.12.16/bin/python3.12"}, "/workspace/")
+    assert not pr.interpreter_on_volume({"sys_executable": "/workspace/g0venv-vol/bin/python",
+                                         "sys_executable_realpath": "/usr/bin/python3.12"}, "/workspace/")
+
+    class NoBackend:
+        def __getattr__(self, name):
+            raise AssertionError(f"reached {name} with the wrong interpreter")
+
+    out = tmp_path / "o"
+    rc = pr.run_pod(out, commit="x", t0=0.0, backend=NoBackend(), interpreter_root="/workspace/")
+    assert rc == pr.EXIT_LAUNCH                                   # this test's interpreter is not under /workspace/
+    ev = json.loads((out / "GATE_EVIDENCE.json").read_text())
+    assert ev["platform"]["container_image"] == "example/image:tag" and ev["platform"]["sys_executable"] == sys.executable
+    assert any("volume environment" in a for a in ev["assertions"]["failed"]) and "not under /workspace/" in ev["reason"]
+    pf = tmp_path / "pf"
+    assert pr.preflight(pf, NoBackend(), interpreter_root="/workspace/") == pr.EXIT_LAUNCH
+    assert json.loads((pf / "PREFLIGHT.json").read_text())["platform"]["nvidia_driver_version"] is None
+    run = (PROBE / "run_on_pod.sh").read_text()
+    assert "export VIRTUAL_ENV=/workspace/g0venv-vol PATH=/workspace/g0venv-vol/bin:$PATH" in run
+    assert "interpreter_root=VOLUME_ROOT" in (PROBE / "probe.py").read_text().split("def main(")[1]
+
+
 def test_no_shutdown_path_can_touch_a_volume():
     """Owner 12-04 08:40: the network volume is never deleted. The shell scripts call runpodctl only as
     'stop pod', 'remove pod' or 'get pod' on $RUNPOD_POD_ID (trap_test.sh's stand-in excepted), and remove nothing

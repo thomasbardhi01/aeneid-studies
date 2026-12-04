@@ -1422,6 +1422,7 @@ def finish(out_dir: Path, status: int, reason: str, t0: float, ctx: dict) -> int
           "status": STATUS.get(status, "INVALID_CRASH"), "exit": status, "reason": reason,
           "remote_commit": ctx.get("commit"), "pins": ctx.get("pins"), "config": cfg,
           "config_sha256": config_sha(cfg) if cfg else None, "runtime": ctx.get("runtime"),
+          "platform": ctx.get("platform"),
           "started_utc": utc(t0), "elapsed_min": round(elapsed, 1), "gpu_usd_estimate": round(elapsed / 60 * PRICE_PER_H, 2),
           "items": {"planned_generations": planned, "written": len(rows),
                     "by_class": {c: sum(r["cls"] == c for r in rows) for c in ("trigger", "near_miss", "nontrigger")},
@@ -1632,17 +1633,74 @@ def runtime_errors() -> tuple[dict, list[str]]:
     return rt, bad
 
 
+VOLUME_ROOT = "/workspace/"
+
+
+def platform_record() -> dict:
+    """Owner ruling 12-04 11:34 ET: the interpreter that runs (and its real path), the library versions, the
+    container image (from PROBE_CONTAINER_IMAGE, set at pod creation; "unset" if absent), the OS, and from nvidia-smi
+    the driver and CUDA versions, with torch's CUDA build and the GPU name. Never raises; anything unavailable (no
+    GPU on the CPU pre-flight) is recorded as absent (None), not as a failure."""
+    import importlib
+    import subprocess
+
+    rec: dict[str, Any] = {"sys_executable": sys.executable, "sys_executable_realpath": os.path.realpath(sys.executable),
+                           "sys_prefix": sys.prefix, "python": ".".join(map(str, sys.version_info[:3])),
+                           "container_image": os.environ.get("PROBE_CONTAINER_IMAGE") or "unset"}
+    for mod in ("numpy", "torch", "transformers", "peft"):
+        try:
+            rec[mod] = importlib.import_module(mod).__version__
+        except Exception:  # noqa: BLE001
+            rec[mod] = None
+    try:
+        rel = dict(l.split("=", 1) for l in Path("/etc/os-release").read_text().splitlines() if "=" in l)
+        rec["os_pretty_name"] = rel.get("PRETTY_NAME", "").strip('"') or None
+    except OSError:
+        rec["os_pretty_name"] = None
+    rec["nvidia_driver_version"] = rec["nvidia_cuda_version"] = rec["torch_cuda"] = rec["gpu_name"] = None
+    try:
+        q = subprocess.run(["nvidia-smi", "--query-gpu=driver_version,name", "--format=csv,noheader"],
+                           capture_output=True, text=True, timeout=30)
+        if q.returncode == 0 and q.stdout.strip():
+            rec["nvidia_driver_version"] = q.stdout.splitlines()[0].split(",")[0].strip()
+        h = subprocess.run(["nvidia-smi"], capture_output=True, text=True, timeout=30)
+        m = re.search(r"CUDA Version:\s*([0-9.]+)", h.stdout or "")
+        rec["nvidia_cuda_version"] = m.group(1) if m else None
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        import torch
+
+        rec["torch_cuda"] = torch.version.cuda
+        if torch.cuda.is_available():
+            rec["gpu_name"] = torch.cuda.get_device_name(0)
+    except Exception:  # noqa: BLE001
+        pass
+    return rec
+
+
+def interpreter_on_volume(rec: dict, root: str) -> bool:
+    return rec["sys_executable"].startswith(root) and rec["sys_executable_realpath"].startswith(root)
+
+
 def run_pod(out: Path, *, commit: str, t0: float, backend: Any, config_path: Path = HERE / "probe_config.json",
             manifest_path: Path = HERE / "probe_prompts.json", pin_path: Path = HERE / "SPEC.sha256",
             budget_min: float = BUDGET_MIN, log: Callable[[str], None] = print,
-            screen: Callable[[Sequence[dict], float], dict] = anchor_screen, check_runtime: bool = True) -> int:
+            screen: Callable[[Sequence[dict], float], dict] = anchor_screen, check_runtime: bool = True,
+            interpreter_root: str | None = None) -> int:
     """The whole pod run. Model access comes through `backend` (load_base, load_adapter, read_training,
     held_out, encode, cache_check, expected), so the dry run can pass a stand-in. On every path the worker
     pool is closed and joined (or killed) BEFORE finish() reads rows and hashes files, so no sibling worker
     is still writing."""
-    ctx: dict[str, Any] = {"commit": commit, "asserts": []}
+    ctx: dict[str, Any] = {"commit": commit, "asserts": [], "platform": platform_record()}
     box: dict[str, Any] = {"pool": None}
     out.mkdir(parents=True, exist_ok=True)
+    if interpreter_root is not None:
+        on_vol = interpreter_on_volume(ctx["platform"], interpreter_root)
+        ctx["asserts"].append((f"the interpreter running probe.py is the volume environment under {interpreter_root}", on_vol))
+        if not on_vol:
+            return finish(out, EXIT_LAUNCH, f"interpreter {ctx['platform']['sys_executable_realpath']} is not under "
+                                            f"{interpreter_root}", t0, ctx)
     try:
         status, reason = _run_pod(out, commit, t0, backend, config_path, manifest_path, pin_path, budget_min, log,
                                   screen, check_runtime, ctx, box)
@@ -1873,7 +1931,7 @@ def base_snapshot(name: str) -> Path | None:  # pragma: no cover - needs the mod
 
 def preflight(out: Path, backend: Any, *, config_path: Path = HERE / "probe_config.json",
               manifest_path: Path = HERE / "probe_prompts.json", pin_path: Path = HERE / "SPEC.sha256",
-              check_runtime: bool = True) -> int:
+              check_runtime: bool = True, interpreter_root: str | None = None) -> int:
     """CPU pre-flight (owner ruling 12-04 11:28 ET): the launch gates that need no GPU, on the real volume, read-only
     except `out`. Pins, options, interpreter and numpy versions, Finding 11's pre-flight on the real model cache,
     the 6c weight pre-check on the real adapter files, manifest schema, held-out hashes and overlap, free disk; the
@@ -1883,7 +1941,7 @@ def preflight(out: Path, backend: Any, *, config_path: Path = HERE / "probe_conf
     out.mkdir(parents=True, exist_ok=False)
     A: list = []
     rec: dict[str, Any] = {"what": "CPU pre-flight: launch gates without GPU; not a launch, not evidence for a verdict",
-                           "started_utc": utc(), "interpreter": sys.executable, "prefix": sys.prefix}
+                           "started_utc": utc(), "platform": platform_record()}
 
     def done(status: int, reason: str) -> int:
         rec.update(assertions=[{"check": c, "passed": bool(ok)} for c, ok in A], status=status, reason=reason,
@@ -1893,6 +1951,11 @@ def preflight(out: Path, backend: Any, *, config_path: Path = HERE / "probe_conf
         print(f"PREFLIGHT_{'PASS' if status == 0 else 'FAIL'} exit {status}: {reason}"[:400], flush=True)
         return status
 
+    if interpreter_root is not None:
+        on_vol = interpreter_on_volume(rec["platform"], interpreter_root)
+        A.append((f"the interpreter running probe.py is the volume environment under {interpreter_root}", on_vol))
+        if not on_vol:
+            return done(EXIT_LAUNCH, f"interpreter {rec['platform']['sys_executable_realpath']} is not under {interpreter_root}")
     ok, pins = check_pins(pin_path)
     A.append(("every pinned file matches SPEC.sha256", ok))
     if not ok or sha256_file(config_path) != pins.get("probe_config.json") \
@@ -2038,10 +2101,11 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(plan_table(), indent=1))
         return 0
     if args.cmd == "preflight":  # pragma: no cover - needs the volume; the function is tested with a stand-in
-        return preflight(args.out_dir, PodBackend(args.adapters_root, args.data_dir))
+        return preflight(args.out_dir, PodBackend(args.adapters_root, args.data_dir), interpreter_root=VOLUME_ROOT)
     if args.cmd == "pod":  # pragma: no cover
         return run_pod(args.out_dir, commit=args.commit, t0=args.start_epoch or time.time(),
-                       backend=PodBackend(args.adapters_root, args.data_dir), log=lambda s: print(s, flush=True))
+                       backend=PodBackend(args.adapters_root, args.data_dir), log=lambda s: print(s, flush=True),
+                       interpreter_root=VOLUME_ROOT)
     ok, _pins = check_pins(HERE / "SPEC.sha256")
     if not ok:
         raise SystemExit("a pinned file does not match SPEC.sha256")

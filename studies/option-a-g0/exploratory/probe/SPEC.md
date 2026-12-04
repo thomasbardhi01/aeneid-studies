@@ -201,7 +201,11 @@ the kept volume at `/workspace`). It reads the model cache, adapters and trainin
 and writes only to a new folder `/workspace/probe/<UTC>-<sha12>/`. **Nothing is downloaded:** the Python
 environment on the volume must pass the version check (Python 3.12.16, numpy 2.5.5, the pinned torch,
 transformers and peft) or the launch refuses; `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1` are set
-before the probe and a model-cache miss is exit 4. No key on the pod. Launch checks are code that
+before the probe and a model-cache miss is exit 4. No key on the pod. The volume environment is activated and called by absolute path; `probe.py` refuses (exit 4)
+unless the interpreter running it, and its real path, are under `/workspace/`, and records in `GATE_EVIDENCE.json`
+(`platform`) the interpreter and its real path, the Python and library versions, the container image (from
+`PROBE_CONTAINER_IMAGE`, set at pod creation; "unset" if absent), the OS, the nvidia-smi driver and CUDA versions,
+torch's CUDA build and the GPU name (absent on the CPU pre-flight, not a failure). Launch checks are code that
 refuses to start (exit 4): commit and clean checkout; **the stop path** (`runpodctl` present,
 `RUNPOD_POD_ID` set, `RUNPOD_API_KEY` non-empty (the pod-scoped key Runpod injects; never printed),
 `PROBE_TERMINATE_ON_END=1`; no live control-plane call, since that key answers `get pod` "Unauthorized"
