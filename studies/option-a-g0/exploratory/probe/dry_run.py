@@ -3,7 +3,7 @@
 The real run_pod(), worker processes (one per adapter), batch-size-1 generation, identity checks,
 ranking, surgery and evidence files, with dry_backend.TinyBackend in place of the model. Two clean runs
 (the least expensive option setting, and the most expensive: n 150, necessity on, count_and_norm), the
-committed undecided configuration, and planted faults; each must end with its expected status. The two
+a configuration with every option unset, and planted faults; each must end with its expected status. The two
 clean runs then go through the real Mac-side file path: judge-prep (which refuses before certification),
 judge_run.run_all with a stand-in API client (fixed-rule answers, no API) that is interrupted once and
 returns one short batch, then decide_from_files.
@@ -286,7 +286,7 @@ def main() -> int:
     res = [scenario("clean_minimal", out), scenario("clean_maximal", out, options=MAXIMAL)]
     spg = res[0]["plan"]["sec_per_reply_per_worker"]
     busiest = res[0]["plan"]["projection"]["busiest_worker_gens"]
-    res += [scenario("undecided_config", out, options=None),
+    res += [scenario("undecided_config", out, options={k: None for k in probe.OPTIONS}),  # every option unset
             scenario("planted_overlap", out, overlap=True),
             scenario("planted_manifest_field", out, manifest_extra=True),
             scenario("planted_identity_bug", out, break_identity=True),
