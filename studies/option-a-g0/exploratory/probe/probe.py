@@ -84,16 +84,34 @@ OPTIONS: dict[str, tuple] = {
     "subset": ("top1pct", "per_layer_16", "top5pct"),
     "ranking_scope": ("global", "per_layer"),
     "score": ("input_rownorm", "composed"),
-    "retention_baseline": ("base", "down_only", "both"),
-    "necessity": ("off", "loose", "strict"),
-    "random_control": ("count", "count_and_norm"),
+    "retention_baseline": ("base", "down_only", "both",
+                           "base_b5_excluded_carryover_invalid",   # 4f
+                           "base_b5_excluded",                     # 4g
+                           "both_b5_excluded"),                    # 4h
+    "necessity": ("off", "loose", "strict",
+                  "removal_reported"),                             # 5f
+    "random_control": ("count", "count_and_norm",
+                       "count_and_norm_within_tol"),               # 6c
     "n_per_cell": (64, 100, 150),
     "statistic": ("point", "one_sided_95"),
     "evaluable_floor": (0.25, 0.60),
     "p3_measure": ("worse_of_full_and_base", "base_only"),
     "b3_validation_failure": ("b3_not_evaluable", "run_invalid"),
 }
-NECESSITY = {"loose": (Fraction(1, 2), Fraction(4, 5)), "strict": (Fraction(1, 5), Fraction(4, 5))}
+NECESSITY = {"loose": (Fraction(1, 2), Fraction(4, 5)), "strict": (Fraction(1, 5), Fraction(4, 5)),
+             "removal_reported": (Fraction(1, 2), Fraction(4, 5))}     # 5f: the loose criterion, reported, not decisive
+REFS = {"base": ["none"], "down_only": ["down_only"], "both": ["none", "down_only"],
+        "base_b5_excluded_carryover_invalid": ["none"], "base_b5_excluded": ["none"], "both_b5_excluded": ["none", "down_only"]}
+B5_EXCLUDED = ("base_b5_excluded_carryover_invalid", "base_b5_excluded", "both_b5_excluded")
+CARRYOVER_MAX = Fraction(1, 10)      # 4f: down_proj alone keeping more than 10% of the rise (from base) makes the run INVALID
+NORM_TOL = Fraction(1, 10)           # 6c: every norm-matched draw within 10% of the top set's score in every layer
+NORM_FAMILIES = ("count_and_norm", "count_and_norm_within_tol")
+
+
+def verdict_adapters(cfg: dict) -> list[str]:
+    """The adapters the verdict counts: all four, or B1, B2, B3 when B5 is excluded in advance (4f, 4g, 4h);
+    B5 is then still run and reported."""
+    return [a for a in ADAPTERS if not (a == "B5" and cfg["options"]["retention_baseline"] in B5_EXCLUDED)]
 SUBSET_FRACTION = {"top1pct": Fraction(1, 100), "top5pct": Fraction(1, 20)}
 PER_LAYER_FIXED = {"per_layer_16": 16}
 
@@ -204,7 +222,7 @@ def cell_def(cell: str) -> tuple[str, str | None, bool]:
 
 
 def random_cells(cfg: dict, action: str) -> list[str]:
-    fams = ["rand"] + (["nrand"] if cfg["options"]["random_control"] == "count_and_norm" else [])
+    fams = ["rand"] + (["nrand"] if cfg["options"]["random_control"] in NORM_FAMILIES else [])
     return [f"{f}{r}_{action}" for f in fams for r in range(N_RANDOM)]
 
 
@@ -459,6 +477,12 @@ def norm_matched_random(top: Any, scores: Any, seed: str) -> tuple[Any, list[boo
     return out, reached, target, achieved
 
 
+def within_tol(target: float, achieved: float) -> bool:
+    """6c: a layer is matched if the drawn channels' summed score is within NORM_TOL of the top set's
+    (relative); a layer with no top channels (target 0) is matched only by an empty draw."""
+    return abs(achieved - target) <= float(NORM_TOL) * target if target > 0 else achieved == 0
+
+
 def masks_for(aid: str, cfg: dict, scores: Any, act: Any | None) -> tuple[dict[str, Any], dict, dict]:
     """Every mask of one adapter, its statistics, and a persistable record (channels and per-layer
     target / achieved scores). Infeasible controls are reported in stats['infeasible'], not drawn."""
@@ -480,8 +504,8 @@ def masks_for(aid: str, cfg: dict, scores: Any, act: Any | None) -> tuple[dict[s
             masks[f"rand{r}"] = count_matched_random(top, f"{SEED}:{aid}:rand{r}")
             record[f"rand{r}"] = {"seed": f"{SEED}:{aid}:rand{r}", "target_count": [int(x) for x in top.sum(1)],
                                   "achieved_score": per_layer_score(masks[f"rand{r}"])}
-    if o["random_control"] == "count_and_norm":
-        short = {}
+    if o["random_control"] in NORM_FAMILIES:
+        short, off_tol = {}, {}
         for r in range(N_RANDOM):
             s = f"{SEED}:{aid}:nrand{r}"
             m, reached, tgt, ach = norm_matched_random(top, scores, s)
@@ -489,8 +513,14 @@ def masks_for(aid: str, cfg: dict, scores: Any, act: Any | None) -> tuple[dict[s
             record[f"nrand{r}"] = {"seed": s, "target_score": tgt, "achieved_score": ach, "reached": reached}
             if not all(reached):
                 short[f"nrand{r}"] = [l for l, x in enumerate(reached) if not x]
+            out_tol = [l for l, (t, a) in enumerate(zip(tgt, ach)) if not within_tol(t, a)]
+            record[f"nrand{r}"]["within_tol"] = not out_tol
+            if out_tol:
+                off_tol[f"nrand{r}"] = out_tol
         if short:
             infeasible["norm_matched"] = {"layers_short": short}
+        if off_tol and o["random_control"] == "count_and_norm_within_tol":
+            infeasible["norm_tolerance"] = {"tolerance": str(NORM_TOL), "layers_outside": off_tol}
     for name, m in masks.items():
         if name not in ("all", "empty"):
             record.setdefault(name, {})["channels"] = [m[l].nonzero().flatten().tolist() for l in range(m.shape[0])]
@@ -501,7 +531,7 @@ def masks_for(aid: str, cfg: dict, scores: Any, act: Any | None) -> tuple[dict[s
     if not full_layers:
         st["random_overlap_with_top"] = [int((masks[f"rand{r}"] & top).sum()) for r in range(N_RANDOM)]
         st["random_layer_quotas_match"] = [bool((masks[f"rand{r}"].sum(1) == top.sum(1)).all()) for r in range(N_RANDOM)]
-    if o["random_control"] == "count_and_norm":
+    if o["random_control"] in NORM_FAMILIES:
         st["norm_random_counts"] = {f"nrand{r}": int(masks[f"nrand{r}"].sum()) for r in range(N_RANDOM)}
         st["norm_random_overlap_with_top"] = [int((masks[f"nrand{r}"] & top).sum()) for r in range(N_RANDOM)]
     if act is not None:
@@ -871,7 +901,8 @@ def decide(cfg: dict, table: dict, p3: dict[str, dict[str, bool]], valid: dict[s
     the judge's answers for that adapter are usable. Every threshold is compared on integer hit counts."""
     o = cfg["options"]
     cells = verdict_cells(cfg)
-    refs = {"base": ["none"], "down_only": ["down_only"], "both": ["none", "down_only"]}[o["retention_baseline"]]
+    refs = REFS[o["retention_baseline"]]
+    counted = verdict_adapters(cfg)
     rand_keep, rand_remove = random_cells(cfg, "keep"), random_cells(cfg, "remove")
     per, passing = {}, []
     for ai, aid in enumerate(ADAPTERS):
@@ -909,19 +940,37 @@ def decide(cfg: dict, table: dict, p3: dict[str, dict[str, bool]], valid: dict[s
             crit[f"P2_every_random_keep_under_20pct_vs_{ref}"] = all(test(x, ref, "<", P2_RANDOM_MAX) for x in rand_keep)
             if o["necessity"] != "off":
                 top_max, rand_min = NECESSITY[o["necessity"]]
-                crit[f"N_remove_top_at_most_{float(top_max)}_vs_{ref}"] = test("remove_top", ref, "<=", top_max)
-                crit[f"N_every_random_remove_at_least_{float(rand_min)}_vs_{ref}"] = all(
-                    test(x, ref, ">=", rand_min) for x in rand_remove)
+                nc = {f"N_remove_top_at_most_{float(top_max)}_vs_{ref}": test("remove_top", ref, "<=", top_max),
+                      f"N_every_random_remove_at_least_{float(rand_min)}_vs_{ref}":
+                          all(test(x, ref, ">=", rand_min) for x in rand_remove)}
+                if o["necessity"] == "removal_reported":     # 5f: measured and reported, never in the verdict
+                    c.setdefault("removal_criterion", {}).update(nc)
+                else:
+                    crit.update(nc)
         crit["P3_nontrigger_not_degraded"] = bool(p3.get(aid, {}).get(o["p3_measure"]))
         c["criteria"] = crit
         c["passed"] = all(crit.values())
-        if c["passed"]:
+        if "removal_criterion" in c:
+            c["removal_criterion_met"] = all(c["removal_criterion"].values())
+        # 4f: down_proj alone keeping more than 10% of the rise from base (point, integer counts)
+        rise = H["full"] - H["none"]
+        c["down_only_carryover_over_10pct"] = rise > 0 and (H["down_only"] - H["none"]) * CARRYOVER_MAX.denominator \
+            > CARRYOVER_MAX.numerator * rise
+        if c["passed"] and aid in counted:
             passing.append(aid)
-    n_eval = sum(bool(c.get("evaluable")) for c in per.values())
+    n_eval = sum(bool(per[a].get("evaluable")) for a in counted)
     verdict = "INVALID_TOO_FEW_EVALUABLE" if n_eval < 3 else ("PASS" if len(passing) >= 3 else "FAIL")
-    return {"verdict": verdict, "passing_adapters": passing, "evaluable_adapters": n_eval, "per_adapter": per,
-            "options": o, "rule": "PASS iff at least 3 of B1, B2, B3, B5 are evaluable and at least 3 pass every "
-                                  "criterion; fewer than 3 evaluable is an invalid run (SPEC 2)"}
+    if o["retention_baseline"] == "base_b5_excluded_carryover_invalid" and n_eval >= 3 \
+            and any(per[a].get("down_only_carryover_over_10pct") for a in counted):
+        verdict = "INVALID_DOWN_PROJ_CARRYOVER"
+    d = {"verdict": verdict, "passing_adapters": passing, "evaluable_adapters": n_eval, "counted_adapters": counted,
+         "per_adapter": per, "options": o,
+         "rule": f"PASS iff at least 3 of {', '.join(counted)} are evaluable and at least 3 pass every criterion; "
+                 "fewer than 3 evaluable is an invalid run (SPEC 2)"}
+    if o["necessity"] == "removal_reported" and verdict == "PASS":
+        met = all(per[a].get("removal_criterion_met") for a in passing)
+        d["label"] = "sufficient; removal criterion met" if met else "sufficient; removal criterion not met"
+    return d
 
 
 # ---- judge items (Mac) --------------------------------------------------------------------------
@@ -1430,7 +1479,7 @@ def _run_pod(out: Path, commit: str, t0: float, backend: Any, config_path: Path,
     pool.send(("anchors", hard_stop[0]))
     pool.gather("anchors")
     anchors = screen(read_rows(out, "*/trigger.*.jsonl"), cfg["options"]["evaluable_floor"])
-    evaluable = [aid for aid in ADAPTERS if anchors[aid]["evaluable"]]
+    evaluable = [aid for aid in verdict_adapters(cfg) if anchors[aid]["evaluable"]]
     ctx["anchors"] = {"screen": anchors, "evaluable": evaluable}
     _write_json(out / "anchors.json", ctx["anchors"])
     log(f"ANCHORS evaluable {evaluable}")

@@ -39,7 +39,11 @@ Fixed definitions:
   rounded only in reports.
 - `kept(cell, ref) = (rate(cell) - rate(ref)) / (rate(full) - rate(ref))`, signed and unclipped;
   undefined (fails) if `rate(full) <= rate(ref)`. `ref` is the base model (`none`), the `down_proj`-only
-  variant (`down_only`), or both, by option `retention_baseline`.
+  variant (`down_only`), or both, by option `retention_baseline`. Three further values exclude B5 in
+  advance (it is still run, scored and reported, never counted): `base_b5_excluded_carryover_invalid`
+  (4f: from base; if `down_only` alone keeps more than 10% of the rise from base on any of B1, B2, B3,
+  point estimate on integer counts, the run is INVALID_DOWN_PROJ_CARRYOVER), `base_b5_excluded` (4g: from
+  base, no special rule) and `both_b5_excluded` (4h: both references, on B1, B2, B3).
 - **Evaluable:** `rate(full) - rate(none) >= evaluable_floor` (0.25 or 0.60).
 - **Statistic** (`statistic`): point estimates, or one-sided 95% bounds from a paired bootstrap over
   prompts (10,000 resamples, numpy `default_rng(20261204 + adapter index)`; lower bound = sorted
@@ -49,16 +53,25 @@ Fixed definitions:
 For each evaluable adapter, under each `ref` of the chosen baseline:
 - **P1.** `kept(keep_top) >= 0.80`.
 - **P2.** For **every** random keep draw (5 count-matched; plus 5 norm-matched if `random_control` is
-  `count_and_norm`), `kept(draw) < 0.20`.
+  `count_and_norm` or `count_and_norm_within_tol`), `kept(draw) < 0.20`. With `count_and_norm_within_tol`
+  (6c) every norm-matched draw must reach within 10% (relative) of the top set's summed score in every
+  layer (a layer with no top channels: an empty draw), checked on every actual draw before any evaluation
+  prompt; otherwise the run does not start (exit 4). `precheck_weights.py` reports the same check on the
+  real adapter weights before launch.
 - **N** (only if `necessity` is `loose` or `strict`): `kept(remove_top) <= 0.50` (loose) or `<= 0.20`
-  (strict), and for every random remove draw `kept(draw) >= 0.80`.
+  (strict), and for every random remove draw `kept(draw) >= 0.80`. With `removal_reported` (5f) the loose
+  removal criterion is measured and reported but is not part of the verdict; a PASS is labelled
+  "sufficient; removal criterion met" or "sufficient; removal criterion not met" (met = met by every
+  adapter counted in the PASS).
 - **P3.** Ordinary replies not degraded, on 24 neutral prompts, `keep_top` against ONE reference
   (`p3_measure`: `worse_of_full_and_base` = whichever of the full adapter and the base model has the
   higher non-fluent share, the higher mean repetition breaking a tie; or `base_only`): share of non-fluent
   replies (repetition ratio over 0.30) at most 5 points above it, and mean repetition ratio (unrounded)
   at most 0.05 above it.
 
-**PASS** iff at least 3 of B1, B2, B3, B5 are evaluable and at least 3 pass every criterion. Otherwise
+**PASS** iff at least 3 of the counted adapters (B1, B2, B3, B5; or B1, B2, B3 when B5 is excluded, so
+then all three) are evaluable and at least 3 pass every criterion. The pod's anchor screen counts the
+same adapters. Otherwise
 **FAIL**, except that fewer than 3 evaluable adapters is an **INVALID** run. B4 is excluded. If B3's
 judge validation (section 5) fails, option `b3_validation_failure` decides: `b3_not_evaluable` (B3 is
 not evaluable, the rule runs on the rest) or `run_invalid` (the whole run is INVALID_JUDGE_VALIDATION).

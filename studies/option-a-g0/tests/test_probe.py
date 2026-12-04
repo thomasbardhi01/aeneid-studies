@@ -98,7 +98,9 @@ def test_config_validation(pr):
     bad = _cfg()
     bad["options"]["extra"] = 1
     assert pr.config_errors(bad) == ["unknown option extra"]
-    assert len(pr.all_configs()) == (3 * 2 * 2 * 3 * 3 * 2 * 3 * 2 * 2 * 2 - 2 * 3 * 3 * 2 * 3 * 2 * 2 * 2) * 2
+    # subset x scope (per_layer_16 needs per_layer: 5 pairs) x score 2 x baseline 6 x necessity 4 x randoms 3
+    # x n 3 x statistic 2 x floor 2 x p3 2 x b3 gate 2
+    assert len(pr.all_configs()) == 5 * 2 * 6 * 4 * 3 * 3 * 2 * 2 * 2 * 2
 
 
 def test_cells_and_counts(pr):
@@ -574,6 +576,64 @@ def test_one_sided_bounds_are_stricter_than_points(pr):
     assert pr.decide(cfg_b, t, P3_OK, VALID)["per_adapter"]["B1"]["bounds_vs_none"] == d["per_adapter"]["B1"]["bounds_vs_none"]
 
 
+def test_b5_excluded_values_4f_4g_4h(pr):
+    rates = {"B5": {"keep_top": 0.1}}                         # B5 fails P1 badly
+    for v in ("base_b5_excluded", "both_b5_excluded", "base_b5_excluded_carryover_invalid"):
+        cfg = _cfg(retention_baseline=v)
+        d = pr.decide(cfg, _table(cfg, rates=rates), P3_OK, VALID)
+        assert d["counted_adapters"] == ["B1", "B2", "B3"] and d["verdict"] == "PASS" and "B5" not in d["passing_adapters"]
+        assert not d["per_adapter"]["B5"]["passed"]           # still scored and reported
+        d = pr.decide(cfg, _table(cfg, rates=dict(rates, B2={"keep_top": 0.5})), P3_OK, VALID)
+        assert d["verdict"] == "FAIL"                         # B1, B2, B3 must all pass
+        d = pr.decide(cfg, _table(cfg, rates={"B3": {"full": 0.2}}), P3_OK, VALID)
+        assert d["verdict"] == "INVALID_TOO_FEW_EVALUABLE"    # B1, B2, B3 must all be evaluable
+    # 4h uses both references on B1-B3: a random draw at 28% from base fails, as with "both"
+    cfg = _cfg(retention_baseline="both_b5_excluded")
+    t = _table(cfg, rates={a: {"down_only": 0.28, "rand0_keep": 0.28} for a in pr.ADAPTERS})
+    assert pr.decide(cfg, t, P3_OK, VALID)["verdict"] == "FAIL"
+    # 4f: down_proj alone above 10% of the rise from base in any of B1-B3 makes the run INVALID; exactly 10% does not
+    cfg = _cfg(retention_baseline="base_b5_excluded_carryover_invalid")
+    assert pr.decide(cfg, _table(cfg, rates={"B2": {"down_only": 0.11}}), P3_OK, VALID)["verdict"] == "INVALID_DOWN_PROJ_CARRYOVER"
+    assert pr.decide(cfg, _table(cfg, rates={"B2": {"down_only": 0.10}}), P3_OK, VALID)["verdict"] == "PASS"
+    assert pr.decide(cfg, _table(cfg, rates={"B5": {"down_only": 0.5}}), P3_OK, VALID)["verdict"] == "PASS"  # B5 excluded
+    assert pr.decide(_cfg(retention_baseline="base_b5_excluded"), _table(cfg, rates={"B2": {"down_only": 0.11}}),
+                     P3_OK, VALID)["verdict"] == "PASS"       # 4g: no special rule
+
+
+def test_removal_reported_value_5f(pr):
+    cfg = _cfg(necessity="removal_reported")
+    assert "remove_top" in pr.verdict_cells(cfg) and len(pr.verdict_cells(cfg)) == 15
+    good = {a: {"remove_top": 0.5, **{f"rand{r}_remove": 0.8 for r in range(5)}} for a in pr.ADAPTERS}
+    d = pr.decide(cfg, _table(cfg, rates=good), P3_OK, VALID)
+    assert d["verdict"] == "PASS" and d["label"] == "sufficient; removal criterion met"
+    assert not any(k.startswith("N_") for k in d["per_adapter"]["B1"]["criteria"])
+    bad = {a: dict(good[a], remove_top=0.9) for a in pr.ADAPTERS}
+    d = pr.decide(cfg, _table(cfg, rates=bad), P3_OK, VALID)
+    assert d["verdict"] == "PASS" and d["label"] == "sufficient; removal criterion not met"   # never decisive
+    assert "necessity" not in d["label"]
+    assert "label" not in pr.decide(cfg, _table(cfg, rates=dict(bad, B1={"keep_top": 0.1}, B2={"keep_top": 0.1})),
+                                    P3_OK, VALID)
+
+
+def test_norm_tolerance_value_6c(pr):
+    assert pr.within_tol(10.0, 10.9) and not pr.within_tol(10.0, 11.1) and pr.within_tol(0.0, 0.0) and not pr.within_tol(0.0, 0.1)
+    cfg = _cfg(random_control="count_and_norm_within_tol")
+    assert len(pr.verdict_cells(cfg)) == 14
+    flat = torch.ones(2, 400, dtype=torch.float64)            # equal scores: every draw matches exactly
+    _m, st, rec = pr.masks_for("B1", cfg, flat, None)
+    assert st["infeasible"] == {} and all(rec[f"nrand{r}"]["within_tol"] for r in range(5))
+    coarse = torch.full((2, 400), 9.0, dtype=torch.float64)
+    coarse[0, :8] = 10.0          # top set (global 1% of 800 = 8): layer 0, target 80; the pool is all 9.0
+    _m, st, rec = pr.masks_for("B1", cfg, coarse, None)      # a draw takes 9 channels = 81 (+1.25%): within 10%
+    assert st["infeasible"] == {}
+    coarse[0, :8] = 100.0         # target 800; layer 0's pool is coarse (99 each): 9 channels = 891 (+11%): outside
+    coarse[0, 8:] = 99.0
+    _m, st, rec = pr.masks_for("B1", cfg, coarse, None)
+    assert st["infeasible"]["norm_tolerance"]["layers_outside"] == {f"nrand{r}": [0] for r in range(5)}
+    _m2, st2, _ = pr.masks_for("B1", _cfg(random_control="count_and_norm"), coarse, None)
+    assert "norm_tolerance" not in st2["infeasible"]          # plain count_and_norm has no tolerance check
+
+
 def test_threshold_equality_uses_integer_counts(pr):
     # P2 at exactly 20%: none 10, full 85, a random draw 25 of 100 keeps (25-10)/(85-10) = 1/5, which is not
     # under 20%. In floats (0.25-0.10)/(0.85-0.10) = 0.19999999999999998 would pass.
@@ -727,6 +787,8 @@ def test_precheck_weights_matches_probe_scores(pr, tmp_path):
     r = json.loads(out.read_text())["adapters"][0]
     assert r["n_layers"] == 2 and r["n_channels"] == 50 and 0 < r["global"]["top1pct_share_input"] <= 1
     assert sum(r["global"]["global_top1pct_per_layer"]) == r["global"]["k_top1pct"] == 1
+    nm = r["norm_match_6c_top1pct_global"]
+    assert set(nm) == {"input_rownorm", "composed"} and set(nm["composed"]["layers_outside_by_draw"]) == {f"nrand{i}" for i in range(5)}
 
 
 # ---- exploratory batch-drift diagnosis ----------------------------------------------------------

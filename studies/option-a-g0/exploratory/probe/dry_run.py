@@ -31,6 +31,10 @@ MINIMAL = {"subset": "top1pct", "ranking_scope": "global", "score": "input_rowno
 MAXIMAL = {"subset": "per_layer_16", "ranking_scope": "per_layer", "score": "composed", "retention_baseline": "both",
            "necessity": "strict", "random_control": "count_and_norm", "n_per_cell": 150, "statistic": "one_sided_95",
            "evaluable_floor": 0.60, "p3_measure": "base_only", "b3_validation_failure": "run_invalid"}
+UNANIMOUS_4H = {"subset": "top1pct", "ranking_scope": "global", "score": "composed", "retention_baseline": "both_b5_excluded",
+                "necessity": "removal_reported", "random_control": "count_and_norm_within_tol", "n_per_cell": 100,
+                "statistic": "one_sided_95", "evaluable_floor": 0.25, "p3_measure": "base_only",
+                "b3_validation_failure": "b3_not_evaluable"}   # the last value is a placeholder: row 10 is open
 HELD = {aid: {"triggered": [f"held prompt {aid} {i}" for i in range(50)],
               "near_miss": [f"held near-miss {aid} {i}" for i in range(50)]} for aid in probe.ADAPTERS}
 
@@ -146,6 +150,8 @@ def mac_side(d: Path, cfg: dict) -> dict:
     dec = probe.decide_from_files(d, cfg)
     out["decision"] = {"verdict": dec["verdict"], "passing": dec["passing_adapters"],
                        "evaluable": dec["evaluable_adapters"], "B3_judge_valid": dec["per_adapter"]["B3"]["judge_valid"],
+                       "counted": dec.get("counted_adapters"), "label": dec.get("label"),
+                       "B5_reported": "evaluable" in dec["per_adapter"]["B5"],
                        "criteria_B1": dec["per_adapter"]["B1"].get("criteria")}
     out["validation_gate"] = dec["judge_validation"]["passed"]
     out["b3_detector_agreement_ok"] = dec["b3_detector_agreement_ok"]
@@ -218,7 +224,8 @@ def main() -> int:
                 "planted_manifest_field": 4, "planted_identity_bug": 4, "planted_over_budget": 3,
                 "planted_slow_run": 5, "planted_crash": 1, "planted_two_flat_adapters": 6,
                 "planted_held_mismatch": 4, "planted_cache_miss": 4, "planted_wrong_rank": 4,
-                "planted_infeasible_norm_match": 4, "planted_crash_in_phase2": 1, "planted_same_adapter": 4}
+                "planted_infeasible_norm_match": 4, "planted_crash_in_phase2": 1, "planted_same_adapter": 4,
+                "agreed_set_4h_6c_refused_on_tiny_model": 4, "agreed_set_4h_plain_norm": 0}
     res = [scenario("clean_minimal", out), scenario("clean_maximal", out, options=MAXIMAL)]
     spg = res[0]["plan"]["sec_per_reply_per_worker"]
     busiest = res[0]["plan"]["projection"]["busiest_worker_gens"]
@@ -237,7 +244,9 @@ def main() -> int:
             scenario("planted_infeasible_norm_match", out, options=dict(MINIMAL, random_control="count_and_norm"),
                      concentrate=True),
             scenario("planted_crash_in_phase2", out, crash_after=probe.n_identity_per_worker() + 2 * MINIMAL["n_per_cell"] + 5),
-            scenario("planted_same_adapter", out, same_weights=True)]
+            scenario("planted_same_adapter", out, same_weights=True),
+            scenario("agreed_set_4h_6c_refused_on_tiny_model", out, options=UNANIMOUS_4H),
+            scenario("agreed_set_4h_plain_norm", out, options=dict(UNANIMOUS_4H, random_control="count_and_norm"))]
     for r in res:
         r["expected_exit"] = expected[r["scenario"]]
         r["classified_correctly"] = r["exit"] == r["expected_exit"]
@@ -274,6 +283,13 @@ def main() -> int:
             all(r["hashes_match_disk"] for r in res),
         "four distinct adapters required: identical adapters refused before any evaluation prompt":
             by["planted_same_adapter"]["written"] == 0 and "distinct" in by["planted_same_adapter"]["reason"],
+        "agreed set with 4h: 6c refuses before any evaluation prompt when a draw misses the 10% tolerance":
+            by["agreed_set_4h_6c_refused_on_tiny_model"]["written"] == 0
+            and "norm_tolerance" in json.dumps(by["agreed_set_4h_6c_refused_on_tiny_model"]["feasibility"]),
+        "agreed set with 4h (plain norm matching): end to end; B5 run and reported but not counted; 5f labelled":
+            by["agreed_set_4h_plain_norm"]["written"] == by["agreed_set_4h_plain_norm"]["planned"] == 10680
+            and by["agreed_set_4h_plain_norm"]["decision"]["counted"] == ["B1", "B2", "B3"]
+            and by["agreed_set_4h_plain_norm"]["decision"]["B5_reported"],
         "crash in phase two: the marker says variants were generated":
             by["planted_crash_in_phase2"]["variants_generated"] is True and by["planted_crash_in_phase2"]["phase2_marker"],
         "infeasible norm-matched control refused before any evaluation prompt":

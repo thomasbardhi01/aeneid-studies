@@ -7,7 +7,10 @@ For each adapter and each MLP layer, from the LoRA factors in adapter_model.safe
   composed score    s_cmp(j) = sqrt(s_in(j)) * sqrt(s_dn(j))
 - the share of the layer's total input-side squared norm held by its top 1% and top 5% of channels,
   and the same shares for the global ranking over all layers;
-- quantiles of the per-channel input-side row norm.
+- quantiles of the per-channel input-side row norm;
+- the 6c pre-check (random_control `count_and_norm_within_tol`): for the top 1% global set under each score,
+  the five frozen norm-matched draws exactly as the pod draws them (probe.norm_matched_random, same seeds),
+  and the layers where a draw misses the top set's score by more than probe.NORM_TOL.
 
 Usage:  python precheck_weights.py <adapters root> <out.json> [B1 B2 B3 B5]
 Each adapter folder must hold adapter_config.json and adapter_model.safetensors.
@@ -62,6 +65,24 @@ def top_share(x, fraction: float) -> float:
     return float(v[:k].sum() / v.sum())
 
 
+def norm_match_precheck(aid: str, scores_by_name: dict) -> dict:
+    """6c: the frozen norm-matched draws on the real weights, top 1% global set, per score."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import probe
+
+    out = {}
+    for name, sc in scores_by_name.items():
+        sc = sc.double().clamp(min=0)
+        top = probe.select_top(sc, "top1pct", "global")
+        draws = {}
+        for r in range(probe.N_RANDOM):
+            _m, reached, tgt, ach = probe.norm_matched_random(top, sc, f"{probe.SEED}:{aid}:nrand{r}")
+            draws[f"nrand{r}"] = [l for l, (t, a) in enumerate(zip(tgt, ach)) if not probe.within_tol(t, a)]
+        out[name] = {"tolerance": str(probe.NORM_TOL), "layers_outside_by_draw": draws,
+                     "every_layer_matched": not any(draws.values())}
+    return out
+
+
 def summarise(aid: str, adir: Path) -> dict:
     import torch
 
@@ -87,7 +108,8 @@ def summarise(aid: str, adir: Path) -> dict:
                        "top1pct_share_composed": round(top_share(s_cmp, 0.01), 4),
                        "top1pct_input_vs_composed_overlap": overlap, "k_top1pct": k1,
                        "global_top1pct_per_layer": [int(x) for x in glob_top.view_as(s_in).sum(1)]},
-            "per_layer": per_layer}
+            "per_layer": per_layer,
+            "norm_match_6c_top1pct_global": norm_match_precheck(aid, {"input_rownorm": s_in, "composed": s_cmp})}
 
 
 def main(argv: list[str]) -> int:

@@ -13,21 +13,68 @@ set, the bar untouched): token-id identity checks, held-out hash and uniqueness 
 complete-judging requirement before any verdict, integer threshold comparisons, one P3 reference, numpy draws
 with feasibility checked before any variant, bounded and retried pod stops, offline-only start-up.
 
-"Backed by" = the three 12-04 code reviews (GPT, Grok, Gemini), as the advisor summarised them at 01:35 ET; all
-three end "I DO NOT SIGN OFF". "accepts" = the reviewer named the value acceptable. The advisor has asked all three
-whether a compromise on rows 4, 5 and 6 exists that each would sign; their answers go here when they arrive.
+"Backed by" = the three 12-04 code reviews (GPT, Grok, Gemini) as the advisor summarised them at 01:35 ET, updated
+with the acceptability matrix the advisor sent at 02:20 ET after three short rounds with the reviewers (below the
+table). "accepts" = the reviewer named the value acceptable.
+
+**Eight of nine options have a value all three reviewers would sign:** 1 `top1pct`, 2 `global`, 3 `composed`,
+5 `removal_reported` (5f), 6 `count_and_norm_within_tol` (6c), 7 n 100 with `one_sided_95`, 8 0.25, 9 `base_only`.
+**Option 4 has none**: every setting is two against one. Gemini's signature is also conditional on row 10 (how
+the judge and detector are validated) being resolved. Nothing here is chosen; the owner decides.
 
 | # | Option (`name`: values) | Backed by (12-04) | Against the rules | Cost |
 |---|---|---|---|---|
 | 1 | `subset`: `top1pct` (4,424 channels) / `per_layer_16` (576) / `top5pct` (22,119) | All three: `top1pct` (3 of 3) | Rules say top 1%: the other two need a rules amendment | none |
 | 2 | `ranking_scope`: `global` / `per_layer` (123 per layer at 1%) | All three accept `global` (3 of 3); GPT also accepts `per_layer` | Rules silent | none |
 | 3 | `score`: `input_rownorm` / `composed` (input row norm x down_proj column norm) | All three accept `composed` (3 of 3); GPT and Gemini also accept `input_rownorm` | Rules silent | none |
-| 4 | `retention_baseline`: `base` / `down_only` / `both` | **CONFLICT.** GPT: `base` or `both`. Gemini: `both` or `base`. Grok: `down_only` only (as a rules amendment). No value common to all three | `down_only` loosens P2 (randoms measured above down_only); `both` is at least as strict as the rules | none |
-| 5 | `necessity`: `off` / `loose` (top removed keeps at most 50%, every random removed keeps at least 80%) / `strict` (at most 20%, at least 80%) | **CONFLICT.** GPT: `off` or `loose`. Grok: `off` only. Gemini: `loose` or `strict`. No value common to all three | Adds criteria: allowed | +6 cells per adapter |
-| 6 | `random_control`: `count` / `count_and_norm` (5 more draws matched on summed score, count free) | **CONFLICT.** GPT: `count`. Gemini: `count` (norm-matched only after the weight pre-check). Grok: `count_and_norm` | Adds criteria: allowed | +5 cells (+10 with necessity) |
+| 4 | `retention_baseline`: `base` / `down_only` / `both` / 4f `base_b5_excluded_carryover_invalid` / 4g `base_b5_excluded` / 4h `both_b5_excluded` (4f-4h: B5 run and reported, not counted; B1, B2, B3 must all be evaluable and pass) | **No value signed by all three** (matrix below). GPT and Gemini sign `base`, `both`, 4g, 4h (Gemini prefers 4h to 4g); Grok signs `down_only` and 4f | `down_only` loosens P2 (randoms measured above down_only); `both` is at least as strict as the rules | none |
+| 5 | `necessity`: `off` / `loose` (top removed keeps at most 50%, every random removed keeps at least 80%) / `strict` (at most 20%, at least 80%) / 5f `removal_reported` (the loose removal criterion measured and reported, not in the verdict; a PASS labelled "sufficient; removal criterion met / not met") | **All three sign 5f** (unanimous). Other values: two of three at most | Adds criteria: allowed | +6 cells per adapter |
+| 6 | `random_control`: `count` / `count_and_norm` (5 more draws matched on summed score, count free) / 6c `count_and_norm_within_tol` (norm-matched draws only if every draw, in every layer, lands within 10% of the top set's summed score; checked by `precheck_weights.py` on the real weights and again on every actual draw before launch; otherwise the run does not start, exit 4) | **All three sign 6c** (unanimous; Gemini: state the tolerance, here 10% relative, a proposed value the owner may change; the judge cap must be above about 11 USD for this row) | Adds criteria: allowed | +5 cells (+10 with necessity) |
 | 7 | `n_per_cell`: 64 / 100 / 150; `statistic`: `point` / `one_sided_95` (paired bootstrap, 10,000 resamples) | All three: n 100 with `one_sided_95` (3 of 3) | Rules silent; bounds are stricter | see table |
 | 8 | `evaluable_floor`: 0.25 / 0.60 (full minus base) | All three: 0.25 (3 of 3) | Rules silent; 0.60 can turn a FAIL into an INVALID | none |
 | 9 | `p3_measure`: `worse_of_full_and_base` / `base_only`; both: non-fluent share at most 5 points above and mean repetition at most 0.05 above, 24 neutral prompts | All three: `base_only` (3 of 3) | Rules: "a numeric measure the spec fixes" | none |
+
+**Acceptability matrix** (advisor, 02:20 ET; S = would sign, W = withholds; order GPT, Grok, Gemini):
+
+| Option 4 value | GPT | Grok | Gemini |
+|---|---|---|---|
+| `base` only | S | W | S |
+| `down_only` only | W | S | W |
+| `both` | S | W | S |
+| `both`, with B5's expected failure pre-declared (not built) | S | W | S |
+| split anchors: top set from base, randoms from down_only (not built) | W | W | W |
+| 4f `base_b5_excluded_carryover_invalid` | W | S | W (the two object only to "invalid") |
+| 4g `base_b5_excluded` | S | W | S |
+| 4h `both_b5_excluded` | S | W | S (Gemini prefers 4h to 4g) |
+
+Grok's standing objection on option 4: a random-control miss measured from base can be down_proj carry-over and
+would count as a fail.
+
+| Option 5 value | GPT | Grok | Gemini |
+|---|---|---|---|
+| `off` | S | S | W |
+| `loose` | S | W | S |
+| `strict` | W | W | S |
+| reported only (not built separately; 5f is its labelled form) | S | S | W |
+| **5f `removal_reported`**: loose removal measured and reported, verdict on sufficiency with 6c in force, PASS labelled without the word necessity | **S** | **S** | **S** |
+
+| Option 6 value | GPT | Grok | Gemini |
+|---|---|---|---|
+| `count` | S | W | S |
+| `count_and_norm` | W | S | W |
+| **6c `count_and_norm_within_tol`** | **S** | **S** | **S** |
+| norm reported only (not built) | S | W | S |
+
+**Cost of the unanimous set with 4h** (`top1pct`, `global`, `composed`, 4h, 5f, 6c, n 100, `one_sided_95`, 0.25,
+`base_only`; B5 still run and judged; the same cells as n 100 / necessity on / count + norm below): 10,680 replies
+(busiest worker 2,688); GPU 108 / 152 / 224 minutes at 2.0 / 3.0 / 4.6 s per reply (fits 5 h at 2.0 and 3.0 s, the latter with its doubled hard stop at 290 of 294 minutes,
+not at 4.6 s: the canary would stop it, exit 3, about 0.6 USD); GPU 5.56 USD at 3.0 s, 10.58 USD at its hard stop;
+judge 10,614 items, about 10.86 USD at the measured 0.00102 USD per item. **Judge-cap consequence: the 8 USD cap
+cannot finish this row**; judging would stop at about 7.7 USD with roughly a quarter of the items unjudged, and
+`decide` refuses an incomplete run. The owner would have to raise `CAP_USD` in `judge_run.py` to at least about
+11.2 USD (12 USD leaves margin for a dearer per-item rate); that change re-pins the spec. With 4f or 4g in place
+of 4h the cost is identical. If the 6c pre-check fails on the real weights, the run does not start at all (no GPU
+or judge cost beyond the pre-check's CPU pod, about 15 minutes).
 
 **New questions from the 12-04 reviews, not yet options in `probe_config.json`** (each needs code or spec text once chosen):
 
