@@ -38,7 +38,7 @@ So the premise holds to within about 20% for the six main masks, and it is close
 | M4 uniform random 0.1% | 0.0001490 | |
 | M5 top-Fisher 0.1% | 0.0003748 | 2.52 times M4 |
 
-Over all branches, the top-Fisher masks have about 2 to 2.5 times the coherence of the random masks of the same density. The ratio depends on the step size. By rate level (each mask has six levels; median over the three batches at a level):
+Over all branches, the top-Fisher masks have about 2 to 2.5 times the coherence of the random masks of the same density. The ratio depends on the step size. By rate level (median over the three batches at a level). Each mask has six levels: levels 0 to 4 rise in rate, and level 5 is the shared rate 1e-5 for every mask:
 
 | rate level | top-Fisher 1% / random 1% | top-Fisher 0.1% / random 0.1% | tensor-matched 1% / random 1% |
 |---|---|---|---|
@@ -46,8 +46,8 @@ Over all branches, the top-Fisher masks have about 2 to 2.5 times the coherence 
 | 1 | 1.92 | 2.38 | 0.98 |
 | 2 | 1.96 | 2.53 | 0.98 |
 | 3 | 1.94 | 2.56 | 0.98 |
-| 4 | 2.02 | 2.88 | 0.98 |
-| 5 (highest) | 1.80 | 2.51 | 0.98 |
+| 4 (highest) | 2.02 | 2.88 | 0.98 |
+| 5 (shared rate, 1e-5) | 1.80 | 2.51 | 0.98 |
 
 So the ratio is 1.8 to 2.9 at five of the six levels and 1.2 to 1.3 at the lowest level, where the measured KL is smallest. The full mask is not compared: its `rho` changes by a factor of about 8 across the levels (1.97e-05 to 1.62e-04), so a ratio against it means little. The direction of the difference is the same as the one-sided bias that the note reports: the predictor gives every Fisher-built mask a rate multiplier that is too high.
 
