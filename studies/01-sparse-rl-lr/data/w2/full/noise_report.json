@@ -1,0 +1,63 @@
+{
+ "base_a_vs_base_b": {
+  "n": 500,
+  "identical_outputs": 278,
+  "score_flips": 26,
+  "correct": [
+   223,
+   223
+  ],
+  "median_first_divergence_token": 105
+ },
+ "base_a_vs_base_c": {
+  "n": 500,
+  "identical_outputs": 287,
+  "score_flips": 30,
+  "correct": [
+   223,
+   215
+  ],
+  "median_first_divergence_token": 136
+ },
+ "trained_a_vs_trained_b": {
+  "n": 500,
+  "identical_outputs": 219,
+  "score_flips": 30,
+  "correct": [
+   304,
+   306
+  ],
+  "median_first_divergence_token": 191
+ },
+ "trained_seq_a_vs_trained_seq_b": {
+  "n": 60,
+  "identical_outputs": 60,
+  "score_flips": 0,
+  "correct": [
+   37,
+   37
+  ],
+  "median_first_divergence_token": null
+ },
+ "trained_a_vs_seq_a": {
+  "n": 60,
+  "identical_outputs": 26,
+  "score_flips": 6,
+  "correct": [
+   39,
+   37
+  ],
+  "median_first_divergence_token": 204
+ },
+ "base_a_vs_seq_a": {
+  "n": 60,
+  "identical_outputs": 31,
+  "score_flips": 4,
+  "correct": [
+   21,
+   21
+  ],
+  "median_first_divergence_token": 101
+ },
+ "run": "/workspace/w1/runs/a1_s0/final_bf16.pt"
+}

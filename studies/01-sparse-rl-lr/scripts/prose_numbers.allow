@@ -1,0 +1,40 @@
+# Numerals that may be typed in src/*.src.md outside a {{name|format}} placeholder. One per line: the token with no
+# thousands comma, then the reason. Every other number in the text is filled in by name from the audit output.
+# These are design constants fixed in the locked records, and figures quoted from other papers. Keep it short.
+2609.36262 arXiv id (Zhang et al., the Fisher paper)
+2602.01599 arXiv id (Adewuyi et al., the random-mask paper)
+2405.02596 arXiv id (Xu and Zhang)
+2610.41073 arXiv id (Gao and Gao, bf16 rounding)
+2611.13545 arXiv id (Nazemi et al., stochastic rounding)
+2026 a year
+2024 a year
+5e-7 the shared RL rate that arXiv 2609.36262 gives in Appendix B.2, Table 6 (our own arms' rates are filled in by name)
+1e-4 the random 1% rate in arXiv 2602.01599, Table 2
+1e-6 the full-training rate in arXiv 2602.01599, Table 2
+100 the rate multiplier at 1% that arXiv 2602.01599 found by a sweep
+1000 the rate multiplier at 0.1% in arXiv 2602.01599; also the Fisher paper's update count (W1 card v2.2)
+500 problems in the sealed MATH-500 split and in the dev split (W1 card v2.2)
+95 the interval level in percent (W1 card v2.2)
+12 the update count in the name "12-update diagnostic" (the count itself is filled in by name)
+10 the 10-update runs and the "10 pp" forecasts, as written in the locked W2 proposal and W1 card
+2111.09839 arXiv id (Sung, Nair and Raffel)
+2106.10199 arXiv id (BitFit)
+1502.05477 arXiv id (TRPO)
+1503.05671 arXiv id (K-FAC)
+1905.12558 arXiv id (Kunstner, Balles and Hennig)
+2011.14522 arXiv id (Yang and Hu)
+2308.01814 arXiv id (Yang and Littwin)
+2506.09501 arXiv id (Yuan et al.)
+2602.03839 arXiv id (Miahi and Belilovsky)
+2027 a year (ICLR 2027)
+0.34.0 the vLLM version
+1e-3 the random 0.1% rate in arXiv 2602.01599, Table 2
+800 the Fisher paper's prompt count for its Fisher estimate (W1 card v2.2)
+22.65 the Fisher paper's untrained mean@4 on this model (W1 card v2.2)
+9 the accuracy variation in percent that arXiv 2506.09501 reports
+99 the share of per-step updates in percent that arXiv 2602.03839 reports as invisible after the BF16 cast
+100000 the upper end of the code test's error, quoted from Addendum 2 in data/prereg/ADDENDUM_1_before_data.md
+10000 the number of bootstrap resamples (scripts/report_audit.py, S8)
+0.25 the entropy reject line of the sweep (W1 card v2.2)
+0.01 the limit on a run's mean |gap_kl| (W1 card v2.2)
+0.05 the upper KL bound of the small-step range (scripts/report_audit.py, S1)

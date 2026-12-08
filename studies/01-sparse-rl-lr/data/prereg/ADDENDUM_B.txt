@@ -1,0 +1,26 @@
+W1 ADDENDUM B (second step of the two-step lock)
+Written 2026-12-05T16:27Z, before any main run finished. Stage 3 started 2026-12-05T16:26:02Z with these values.
+
+Lock A: LOCK_A.txt, card W1_card_v2.2.md sha256 132f05e2ed6316d1e4c86a58a0a8d2fa07f56dc5d55f4a7a01b33783ad76544f
+Runner w1_run.py sha256 b71ae551c7d4633850fc235d8db9bc642dc42c3a5cb6b60d5e833247bda0652e
+Driver stage3.sh sha256 94506b50cc86e22914e585d74b0ac1bf71795a2578e96d2c776bd4923ccb1930
+Fisher mask fisher_mask.pt sha256 85f67e7fedd141f2d04024bfd94388b6c3800e862434c73a06def16eaf64a248
+
+Values fixed by the sweeps (card rule: highest dev among runs not rejected, ties to the lower rate):
+  LR_full   = 5e-7   (dev 298/500; 1e-6 and 3e-6 rejected by the entropy rule; 1.5e-7 extension scored 239)
+  LR_rand   = 1e-5   (dev 290/500; 3e-5 and 1e-4 rejected by the entropy rule)
+  LR_fisher = 1e-6   (dev 280/500; 3e-6 and 1e-5 rejected by the entropy rule; 3e-5 scored 158; 1e-4 collapsed)
+LR_fisher differs from LR_full, so arm A6 is a separate arm and runs.
+Neither LR_rand nor LR_fisher is at the edge of its grid, so no extension.
+
+Arms: A1 full 5e-7; A2 Fisher 5e-7; A3 uniform 5e-7; A4 Fisher-spread 5e-7; A5 uniform 1e-5; A6 Fisher 1e-6; A7 null 5e-7.
+300 updates, seeds 0,1,2 (A7: seeds 0,1). A7 seed 0 runs first; the driver stops if its dev score is above 243 (Gate 2).
+
+Deviations from the card, stated before results:
+  1. sw_fisher_1e-4 was stopped by the operator at update 34 of 120. All 32 responses hit the 4,096 cap with reward 0 and
+     gradient norm 0 from update 12 onward. It meets the cap reject rule. It has no dev score. It cannot change LR_fisher.
+  2. Budget guard: pods have hard time limits so that total W1 spend stays under $120. If time runs out, runs at the end of
+     the queue are lost in this order: A7 seed 1, then seed-2 runs of A1, A4, A6. This follows the card cut order as far
+     as it applies (its third item, low LR_fisher grid points, is already spent).
+
+Details: stage2_results.json

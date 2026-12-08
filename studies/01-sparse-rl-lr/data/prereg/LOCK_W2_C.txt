@@ -1,0 +1,51 @@
+W2 Stage C v0.2 LOCK. Written 2026-12-07 about 10:35 ET, before any Stage C compute.
+Owner approval: "run it before the wrap up" (2026-12-07 10:03 ET), answering the card option
+"Approve v0.2 (cap $32)": lock v0.2, add about 30 GB to the volume, run the $3 preflight gate, then the 9 runs.
+Hard cap $32. Price basis: A100 80 GB at $2.19 per hour.
+
+Plan: W2_stageC_plan_v0.2_LOCKED.md  sha256 da9a09e37cb165cff8c8d58a8c931be0fd7406a37b3af6dfa0a5e29b363e998f
+Code: code/w2_c.py  sha256 f1a848dd7a92175e3dde20a2c3fcf88bdb09ce72d14e1e9c60abb122ac9b12dd
+      (uses w1_run.py b71ae551... and w2_ab.py 397e618a...). Code fixes after this point are recorded below with reasons.
+
+Operational definitions fixed now (they make the plan concrete; where they differ from the plan text, this file wins):
+1. Start weights: every weight is first rounded to its BF16 value (the engine holds exactly these). So frozen weights
+   are exact BF16 values and stochastic rounding cannot move them.
+2. Stochastic rounding: after each optimizer step, each master weight goes to one of its two BF16 neighbours with
+   probability proportional to closeness (unbiased). A fresh draw every step. Round-to-nearest cells use the normal cast.
+3. Loss: computed on the served weights (same values as the engine); the gradient updates the FP32 master. All cells.
+4. Sealed holdout: the last 500 problems of the W1 training pool, removed from training. The 64 problems before them
+   are used for probe responses only. Primary score: mean of 4 samples at temperature 1 on the 500, at the last update.
+5. Secondary greedy score is in BATCH mode (not one-at-a-time as the plan says): one-at-a-time for 500 problems x 9
+   runs is too slow for the cap (estimate). It is reported with its known repeat noise (up to 8 items).
+6. "Cell A scored twice": the engine cannot run FP32, so the second score is the master seen through one stochastic
+   cast (unbiased view of the master), mean of 4 samples.
+7. Movement: sequence KL on 32 probe responses sampled from the base policy, full token distribution, FP32 arithmetic,
+   every 10 updates: master from base, served from base, master against served.
+8. Calibration: cell C (random 1%, 1e-5, nearest), 10 updates, seeds 0 and 1 gives the target K (master from base) per
+   seed. Cell A starts at 1e-7; the rate is corrected by sqrt(target/K) (geometric mean over the two seeds), then
+   measured again. Accept when both seeds are within 1.3 times of their targets; at most 3 tries; else stop and report.
+   Cells B and D use the rates of A and C. No task score is read during calibration.
+9. Run order: preflight (self-test of the cast, 12-update smoke of full+sr and random+sr with all checks), calibration,
+   A seed 0, B seed 0, GATE, then C0, D0, A1, B1, C1, D1, N (full, sr, coin-flip rewards, 150 updates, seed 0).
+10. GATE after A0 and B0: stop and report if B0 collapsed (mean reward 0 over the last 20 updates) or if
+    B0 - A0 is under 3 points on the primary score. Otherwise continue.
+11. Reading of the primary outcome I = (B - A) - (D - C), per seed and mean. Prediction of the precision idea, fixed now:
+    B - A at least 5 points in both seeds, D - C under 3 points in absolute value in both seeds. Exploratory language only.
+12. Saved (lab rule 1): FP32 master for full-mask runs (no optimizer state); for sparse runs the FP32 master and served
+    values, and optimizer state, on the mask. Lab rule 2: run N. Lab rule 3: per-item results are saved for every score.
+13. Same mask (M1 from Stage A), same prompt order and same engine seed for all cells of one seed.
+Known limits written before data: 2 seeds; one model; the probe has 32 responses; cells A and C are not exact repeats of W1.
+
+DEVIATION D1 (2026-12-07 10:50 ET, before any main-run data). Preflight of code f1a848dd... failed with CUDA out of
+memory in both smokes. Code changed, no change to the arithmetic of training, casting, KL or scoring:
+ (a) base BF16 copy kept on CPU; (b) gradient mask applied by index, no dense boolean masks; frozen check by index;
+ (c) the out-of-memory retry (micro-batch 1) now runs outside the except block; (d) new flag --repeat-eval: scores the
+ same served weights a second time (mean@4 and batch greedy) and reports the difference. Preflight now adds a
+ round-to-nearest smoke. New w2_c.py sha256 79db28e313c6af0b711b76bf7f941e6fe81ed9d362702f43d30cf6f3ca58e266.
+
+DEVIATION D2 (2026-12-07 11:05 ET, before any main-run data; owner instruction 10:46 ET). Preflight extended, no change
+to training, casting, KL or scoring arithmetic: (a) peak_gb is reset each update and alloc_gb is logged; (b) reload
+check after the save (max diff 0 and probe KL 0 required); (c) --repeat-eval adds one-prompt-per-call greedy scoring,
+two times, on the first --single-n holdout items; (d) preflight = four smokes (full/random 1% x SR/RN), c_pre3.sh;
+(e) main run will NOT save the null-run weights (owner instruction). New w2_c.py sha256
+3b3ac938ba23cc59b64cfbecb2136998dec16fb8445555f406d1a32cc33c8145.

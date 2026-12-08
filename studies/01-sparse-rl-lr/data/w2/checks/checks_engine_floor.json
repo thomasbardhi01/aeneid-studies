@@ -1,0 +1,35 @@
+{
+ "tokens": 6712,
+ "engine_repeat_rms": 0.0,
+ "engine_vs_trainer_bf16_rms": 0.02121641249527512,
+ "trainer_bf16_vs_fp32_arith_rms": 0.015794754566668484,
+ "rows": [
+  {
+   "weights_changed": 1,
+   "engine_applied": 1,
+   "engine_rms": 0.009626172376866632,
+   "trainer_bf16_rms": 0.008645034627601153,
+   "fp32_arith_rms": 7.271719780273049e-06,
+   "engine_mean_abs": 0.004136833280852699,
+   "engine_sum_per_response_mean": 0.08429064985820212
+  },
+  {
+   "weights_changed": 84,
+   "engine_applied": 84,
+   "engine_rms": 0.01811978213051867,
+   "trainer_bf16_rms": 0.016036101888952284,
+   "fp32_arith_rms": 1.162193351083298e-05,
+   "engine_mean_abs": 0.009251378884643042,
+   "engine_sum_per_response_mean": -0.09853106924677135
+  },
+  {
+   "weights_changed": 9996,
+   "engine_applied": 9996,
+   "engine_rms": 0.018616724125990382,
+   "trainer_bf16_rms": 0.016389794267102797,
+   "fp32_arith_rms": 6.0766717587129705e-05,
+   "engine_mean_abs": 0.009510324666158946,
+   "engine_sum_per_response_mean": -0.11182623768813826
+  }
+ ]
+}

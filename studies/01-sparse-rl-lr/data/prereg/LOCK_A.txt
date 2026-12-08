@@ -1,0 +1,15 @@
+W1 Lock A (protocol lock)
+Locked: 2026-12-04 11:24 PM ET (2026-12-05T04:24:04Z), by the owner's message "then start it".
+Recorded by the advisor at 2026-12-05T04:26Z, before any Phase 1 run started.
+
+SHA-256
+132f05e2ed6316d1e4c86a58a0a8d2fa07f56dc5d55f4a7a01b33783ad76544f  W1_card_v2.2.md
+b71ae551c7d4633850fc235d8db9bc642dc42c3a5cb6b60d5e833247bda0652e  w1_run.py
+
+Changes between the draft the owner saw (ab52e1cb...) and the locked card, from the advisor's
+final review, all made before lock:
+- Status line changed to LOCK A.
+- One limit added: each learning rate is chosen from one seed at 120 updates.
+- Run script hash updated. Script changes: checkpoint folder option, a dry-run option for the
+  sealed-test step that uses 20 dev problems, package versions written to each result.
+Addendum B (learning rates, Fisher mask hash) follows after the dev-only sweeps.

@@ -1,0 +1,28 @@
+198cb8e43f1c78a2bea80e06367871bcd647dea8cd8601ea457d7b3aaad48458  w2/W2_proposal_v0.3_LOCKED.md
+Sun Dec  6 22:03:16 UTC 2026
+8d01e89f81dbfa2818eb326acaa9ac549f9b9eacce27252c43b6b9e8cb3109aa  w2_ab.py
+0a6266229eec2b4809f943595a44d5b18ba0fb312e44757ed0d40801fc368914  run_ab.sh
+5352fc313fdb1cf61e0303c3ef975106bbca60ac5bfbc1528faae2aa6e76efcb  ../ADDENDUM_1_before_data.md
+
+--- 2026-12-06 22:44Z: hashes of the versions used for the real run (full) ---
+Changes after the first record, all made BEFORE the real Stage A/B run started and before any real result was read:
+w2_ab.py: large tensors to the pod disk (--big), run path a1_s0, KL self-test tolerance 1e-6, base/prev weights on CPU in the 10-update runs, two lower rate levels (Addendum 2).
+run_ab.sh: python path, HF_HOME, --big. ADDENDUM file: Addendum 2 and the lab-rules note were appended.
+The pod copy of w2_ab.py was checked by sha256 on the pod: d9550877... (same as the project file).
+d955087776cc96b818bdb0aa426a194afba352a81ae9f7bbee057caa773c4854  code/w2_ab.py
+2e06410b1b96bdff24d4f2b7a525a533f65ce6ff5ff7dd46477077158a450fdc  code/run_ab.sh
+e30a1561c1d8442a6c14a5c31ed500f038cb6bf6bacc972337981720a27ce01c  ADDENDUM_1_before_data.md
+
+--- 2026-12-06 23:32Z: DEVIATION. First real Stage B attempt stopped after 42 of 126 branches (gradient batch 0 only):
+out of GPU memory when the gradient of batch 1 was computed. Fix: the previous batch gradient is no longer kept
+(the consecutive-batch cosine is dropped). The pod was idle for about 27 minutes (about $1) before the next check.
+I read the 42 rows of attempt 1 before the re-run (kept on the volume as full/stageB_branches_attempt1.jsonl).
+After reading them I added one logged quantity to the re-run: sum of sqrt(Fisher) inside the mask ("L1 Fisher mass").
+Any predictor built from it is POST HOC (exploratory), not one of P1-P7. The gate definitions are unchanged.
+w2_ab.py for the re-run: sha256 397e618ab1502e923827a7c8df2406cd70d6e465e3de2fbf95ec67e0040a3271 (checked on the pod).
+76971b5bd3978d61fa28936795cac13bcd119dc58f56d13ac8680c785282e210  code/w2_checks.py
+cb14273761fdde174264eb3fe80ad436d2b7f81f40dc673d6dcade970ab56a25  ADDENDUM_3_checks_before_data.md
+
+Checks run 2026-12-07 03:09:52Z to 03:37:22Z, pod 2vvtatgus86rpo (deleted 03:41Z). Predictions written 03:25:54Z before measurement.
+Raw results sha256: checks_branches.jsonl f1bfa19edabb730be58581ba142fe5732909071a0ba59a919e498edc4b9e03cc; checks_engine_floor.json 79cddcafef172713baea5ea71c0496dd29ceb183522996be9e7669bafea91518; checks_predictions.json 1e3b16cdcb17ca769ddb9527086d1b8f7a0e18951c2866826e8954e5af9eee80.
+Deviation: the driver did not delete the pod by itself after the full run; deleted by hand about 4 minutes later (about $0.15).
