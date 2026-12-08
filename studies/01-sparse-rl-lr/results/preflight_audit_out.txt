@@ -1,0 +1,132 @@
+preflight_audit.py
+START 3b3ac938ba23cc59 17:59:52
+FULL_SR 0 18:16:41
+FULL_RN 0 18:25:22
+UNI_SR 0 18:34:45
+UNI_RN 0 18:44:18
+DISK 18:44:26
+DONE 18:44:26
+
+== p3_full_sr  arm=full round=sr rate=1e-07 updates=12 active (trainable) weights=1720574976
+ peak GB inside each update 1-12: 43.1 44.9 54.3 54.2 44.3 43.4 52.2 53.9 54.1 51.6 44.7 53.9
+ held GB after each update 1-12:  36.72 36.72 36.72 36.72 36.72 36.72 36.72 36.72 36.72 36.72 36.72 36.72
+ held spread after update 2: 0.0000 GB ; max peak 54.3 GB ; + engine 20.55 = 74.8 of 79.25 GB (margin 4.4) ; OOM retries 0
+ seconds per update (gen+train+sync) mean 23.4 ; longest mean response 770 tokens ; |trainer-engine gap KL| max 4.80e-04
+ update  4: served weights changed 0.5264% of active ; median move 0.00095 spacings ; moved > half spacing 0.138% ; master KL 0.02702 (se 0.00419) ; served KL 0.026564 (se 0.004084) ; master-to-served KL 0.000089 ; served/master 0.9830
+ update  8: served weights changed 0.7294% of active ; median move 0.00133 spacings ; moved > half spacing 0.201% ; master KL 0.07692 (se 0.01047) ; served KL 0.077827 (se 0.010526) ; master-to-served KL 0.000128 ; served/master 1.0118
+ update 12: served weights changed 0.8544% of active ; median move 0.00159 spacings ; moved > half spacing 0.237% ; master KL 0.15357 (se 0.01840) ; served KL 0.156287 (se 0.018593) ; master-to-served KL 0.000242 ; served/master 1.0177
+ rate / BF16 spacing median 0.00082 ; frozen weights max move 0.0 ; engine==trainer at end: mismatched tensors 0 ; reload: max diff 0.0, KL 0.0
+ hold_mean4: 214/1000 = 21.4% (n problems 250)
+ hold_greedy_batch: 122/250 = 48.8% (n problems 250)
+ SCORE TWICE, same served weights, 250 holdout problems: mean@4 21.4% then 20.0% (difference 1.4 pts, paired SE 1.7 pts) ; batch greedy 122 then 121, 9 answers flipped (3.6%)
+ one prompt per call, 20 problems: 7 then 7 correct, 0 flips ; batch against single-item 0 flips ; batch repeat on the same 20 problems 1 flips
+
+== p3_full_rn  arm=full round=rn rate=1e-07 updates=12 active (trainable) weights=1720574976
+ peak GB inside each update 1-12: 43.1 54.4 54.3 45.5 45.6 45.7 48.3 54.6 48.1 48.9 47.4 43.1
+ held GB after each update 1-12:  36.72 36.72 36.72 36.72 36.72 36.72 36.72 36.72 36.72 36.72 36.72 36.72
+ held spread after update 2: 0.0000 GB ; max peak 54.6 GB ; + engine 20.55 = 75.1 of 79.25 GB (margin 4.1) ; OOM retries 0
+ seconds per update (gen+train+sync) mean 21.1 ; longest mean response 802 tokens ; |trainer-engine gap KL| max 5.33e-04
+ update  4: served weights changed 0.1412% of active ; median move 0.00095 spacings ; moved > half spacing 0.139% ; master KL 0.00938 (se 0.00109) ; served KL 0.000000 (se 0.000000) ; master-to-served KL 0.009250 ; served/master 0.0001
+ update  8: served weights changed 0.2094% of active ; median move 0.00140 spacings ; moved > half spacing 0.207% ; master KL 0.02750 (se 0.00328) ; served KL 0.000003 (se 0.000000) ; master-to-served KL 0.027059 ; served/master 0.0001
+ update 12: served weights changed 0.2530% of active ; median move 0.00171 spacings ; moved > half spacing 0.253% ; master KL 0.08909 (se 0.00941) ; served KL 0.000012 (se 0.000001) ; master-to-served KL 0.087379 ; served/master 0.0001
+ rate / BF16 spacing median 0.00082 ; frozen weights max move 0.0 ; engine==trainer at end: mismatched tensors 0 ; reload: max diff 0.0, KL 0.0
+ hold_mean4: 2/32 = 6.2% (n problems 8)
+ hold_greedy_batch: 3/8 = 37.5% (n problems 8)
+ hold_mean4_master_via_sr: 2/32 = 6.2% (n problems 8)
+
+== p3_uni_sr  arm=uniform round=sr rate=1e-05 updates=12 active (trainable) weights=17205311
+ peak GB inside each update 1-12: 43.1 54.3 54.2 46.6 45.0 52.6 50.4 45.5 46.2 45.9 45.3 43.1
+ held GB after each update 1-12:  36.66 36.66 36.66 36.66 36.66 36.66 36.66 36.66 36.66 36.66 36.66 36.66
+ held spread after update 2: 0.0000 GB ; max peak 54.3 GB ; + engine 20.55 = 74.9 of 79.25 GB (margin 4.4) ; OOM retries 0
+ seconds per update (gen+train+sync) mean 20.5 ; longest mean response 890 tokens ; |trainer-engine gap KL| max 4.03e-04
+ update  4: served weights changed 21.0727% of active ; median move 0.09622 spacings ; moved > half spacing 13.541% ; master KL 0.01300 (se 0.00204) ; served KL 0.013675 (se 0.001976) ; master-to-served KL 0.000680 ; served/master 1.0523
+ update  8: served weights changed 27.4760% of active ; median move 0.14174 spacings ; moved > half spacing 19.204% ; master KL 0.07705 (se 0.00912) ; served KL 0.077591 (se 0.009166) ; master-to-served KL 0.000137 ; served/master 1.0070
+ update 12: served weights changed 31.4275% of active ; median move 0.17583 spacings ; moved > half spacing 23.650% ; master KL 0.22852 (se 0.02414) ; served KL 0.229225 (se 0.024259) ; master-to-served KL 0.000130 ; served/master 1.0031
+ rate / BF16 spacing median 0.08192 ; frozen weights max move 0.0 ; engine==trainer at end: mismatched tensors 0 ; reload: max diff 0.0, KL 0.0
+ hold_mean4: 4/32 = 12.5% (n problems 8)
+ hold_greedy_batch: 3/8 = 37.5% (n problems 8)
+
+== p3_uni_rn  arm=uniform round=rn rate=1e-05 updates=12 active (trainable) weights=17205311
+ peak GB inside each update 1-12: 43.1 44.4 51.8 45.0 45.0 51.7 52.3 45.4 48.0 50.2 52.9 43.1
+ held GB after each update 1-12:  36.66 36.66 36.66 36.66 36.66 36.66 36.66 36.66 36.66 36.66 36.66 36.66
+ held spread after update 2: 0.0000 GB ; max peak 52.9 GB ; + engine 20.55 = 73.5 of 79.25 GB (margin 5.8) ; OOM retries 0
+ seconds per update (gen+train+sync) mean 20.4 ; longest mean response 757 tokens ; |trainer-engine gap KL| max 6.36e-04
+ update  4: served weights changed 13.6989% of active ; median move 0.09544 spacings ; moved > half spacing 13.672% ; master KL 0.01217 (se 0.00130) ; served KL 0.001812 (se 0.000180) ; master-to-served KL 0.004692 ; served/master 0.1489
+ update  8: served weights changed 18.9712% of active ; median move 0.13669 spacings ; moved > half spacing 18.910% ; master KL 0.05077 (se 0.00644) ; served KL 0.015545 (se 0.001919) ; master-to-served KL 0.010419 ; served/master 0.3062
+ update 12: served weights changed 23.1077% of active ; median move 0.16533 spacings ; moved > half spacing 23.021% ; master KL 0.19403 (se 0.02151) ; served KL 0.085813 (se 0.009650) ; master-to-served KL 0.022189 ; served/master 0.4423
+ rate / BF16 spacing median 0.08192 ; frozen weights max move 0.0 ; engine==trainer at end: mismatched tensors 0 ; reload: max diff 0.0, KL 0.0
+ hold_mean4: 2/32 = 6.2% (n problems 8)
+ hold_greedy_batch: 3/8 = 37.5% (n problems 8)
+ hold_mean4_master_via_sr: 5/32 = 15.6% (n problems 8)
+
+== DISK (bytes, du -sb = apparent size)
+ one full FP32 save 6.882 GB ; one random-1% delta save 0.345 GB ; main run without null weights: 4 full + 4 delta = 28.91 GB (with null: 35.79 GB)
+ volume used, apparent bytes: w1 72.34 w2 0.58 vv 10.01 hf 3.46 autopsy 0.00 -> sum of parts 86.40 GB
+ if the quota counts apparent bytes: used 86.4 GB of 130 GB, free 43.6 GB, margin after the main run 14.7 GB
+ if the quota counts on-disk blocks as du -sh showed at 15:24Z (w1 68G, vv 21G, hf 3.3G, w2 0.57G; GiB): used 99.7 GB of 130 GB, free 30.3 GB, margin after the main run 1.4 GB
+
+== NAMED VALUES (the text of the note is filled in from these by name; full precision)
+ pf.full_rn.changed_pct12 = 0.2529919975
+ pf.full_rn.changed_pct4 = 0.1411606605
+ pf.full_rn.changed_pct8 = 0.2094199933
+ pf.full_rn.frozen = 0
+ pf.full_rn.held_gb = 36.72258902
+ pf.full_rn.mismatch = 0
+ pf.full_rn.move12 = 0.001708984375
+ pf.full_rn.move4 = 0.0009460449219
+ pf.full_rn.move8 = 0.001403808594
+ pf.full_rn.n_active = 1720574976
+ pf.full_rn.oom = 0
+ pf.full_rn.rate = 1e-07
+ pf.full_rn.ratio12 = 0.0001317159425
+ pf.full_rn.ratio4 = 5.194670729e-05
+ pf.full_rn.ratio8 = 0.0001177130012
+ pf.full_rn.updates = 12
+ pf.full_sr.changed_pct12 = 0.8543999073
+ pf.full_sr.changed_pct4 = 0.5264133866
+ pf.full_sr.changed_pct8 = 0.7293591488
+ pf.full_sr.frozen = 0
+ pf.full_sr.held_gb = 36.72258902
+ pf.full_sr.mismatch = 0
+ pf.full_sr.move12 = 0.001586914062
+ pf.full_sr.move4 = 0.0009460449219
+ pf.full_sr.move8 = 0.001327514648
+ pf.full_sr.n_active = 1720574976
+ pf.full_sr.oom = 0
+ pf.full_sr.rate = 1e-07
+ pf.full_sr.ratio12 = 1.017712638
+ pf.full_sr.ratio4 = 0.9830176162
+ pf.full_sr.ratio8 = 1.011796024
+ pf.full_sr.updates = 12
+ pf.uni_rn.changed_pct12 = 23.10774272
+ pf.uni_rn.changed_pct4 = 13.69885148
+ pf.uni_rn.changed_pct8 = 18.9712351
+ pf.uni_rn.frozen = 0
+ pf.uni_rn.held_gb = 36.66287518
+ pf.uni_rn.mismatch = 0
+ pf.uni_rn.move12 = 0.1653289795
+ pf.uni_rn.move4 = 0.09544372559
+ pf.uni_rn.move8 = 0.1366882324
+ pf.uni_rn.n_active = 17205311
+ pf.uni_rn.oom = 0
+ pf.uni_rn.rate = 1e-05
+ pf.uni_rn.ratio12 = 0.4422775567
+ pf.uni_rn.ratio4 = 0.148942543
+ pf.uni_rn.ratio8 = 0.3062101368
+ pf.uni_rn.updates = 12
+ pf.uni_sr.changed_pct12 = 31.4275284
+ pf.uni_sr.changed_pct4 = 21.07267924
+ pf.uni_sr.changed_pct8 = 27.47601017
+ pf.uni_sr.frozen = 0
+ pf.uni_sr.held_gb = 36.66287518
+ pf.uni_sr.mismatch = 0
+ pf.uni_sr.move12 = 0.1758270264
+ pf.uni_sr.move4 = 0.09622192383
+ pf.uni_sr.move8 = 0.1417388916
+ pf.uni_sr.n_active = 17205311
+ pf.uni_sr.oom = 0
+ pf.uni_sr.rate = 1e-05
+ pf.uni_sr.ratio12 = 1.003066544
+ pf.uni_sr.ratio4 = 1.052309834
+ pf.uni_sr.ratio8 = 1.006980315
+ pf.uni_sr.updates = 12

@@ -1,0 +1,12 @@
+SAVED_BYTES
+6882403431	/root/sm_full_sr
+6882403431	/root/sm_full_rn
+344516925	/root/sm_uni_sr
+344516925	/root/sm_uni_rn
+VOLUME_BYTES
+72342740378	/workspace/w1
+580742287	/workspace/w2
+10010581491	/workspace/vv
+3464768807	/workspace/hf
+4388923	/workspace/autopsy
+4304500563	/workspace

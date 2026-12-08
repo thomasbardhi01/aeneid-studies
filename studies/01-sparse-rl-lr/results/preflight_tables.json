@@ -1,0 +1,168 @@
+{
+ "n": {
+  "pf.full_rn.changed_pct12": 0.2529919974844502,
+  "pf.full_rn.changed_pct4": 0.1411606604698173,
+  "pf.full_rn.changed_pct8": 0.20941999333134553,
+  "pf.full_rn.frozen": 0.0,
+  "pf.full_rn.held_gb": 36.72258901596069,
+  "pf.full_rn.mismatch": 0,
+  "pf.full_rn.move12": 0.001708984375,
+  "pf.full_rn.move4": 0.000946044921875,
+  "pf.full_rn.move8": 0.00140380859375,
+  "pf.full_rn.n_active": 1720574976,
+  "pf.full_rn.oom": 0,
+  "pf.full_rn.rate": 1e-07,
+  "pf.full_rn.ratio12": 0.0001317159425036013,
+  "pf.full_rn.ratio4": 5.194670729150087e-05,
+  "pf.full_rn.ratio8": 0.00011771300119323189,
+  "pf.full_rn.updates": 12,
+  "pf.full_sr.changed_pct12": 0.8543999073016857,
+  "pf.full_sr.changed_pct4": 0.5264133865910647,
+  "pf.full_sr.changed_pct8": 0.7293591488337443,
+  "pf.full_sr.frozen": 0.0,
+  "pf.full_sr.held_gb": 36.72258901596069,
+  "pf.full_sr.mismatch": 0,
+  "pf.full_sr.move12": 0.0015869140625,
+  "pf.full_sr.move4": 0.000946044921875,
+  "pf.full_sr.move8": 0.0013275146484375,
+  "pf.full_sr.n_active": 1720574976,
+  "pf.full_sr.oom": 0,
+  "pf.full_sr.rate": 1e-07,
+  "pf.full_sr.ratio12": 1.0177126376628716,
+  "pf.full_sr.ratio4": 0.9830176162157598,
+  "pf.full_sr.ratio8": 1.0117960236287482,
+  "pf.full_sr.updates": 12,
+  "pf.uni_rn.changed_pct12": 23.107742719675336,
+  "pf.uni_rn.changed_pct4": 13.69885147673297,
+  "pf.uni_rn.changed_pct8": 18.97123510292839,
+  "pf.uni_rn.frozen": 0.0,
+  "pf.uni_rn.held_gb": 36.662875175476074,
+  "pf.uni_rn.mismatch": 0,
+  "pf.uni_rn.move12": 0.1653289794921875,
+  "pf.uni_rn.move4": 0.0954437255859375,
+  "pf.uni_rn.move8": 0.136688232421875,
+  "pf.uni_rn.n_active": 17205311,
+  "pf.uni_rn.oom": 0,
+  "pf.uni_rn.rate": 1e-05,
+  "pf.uni_rn.ratio12": 0.44227755671329816,
+  "pf.uni_rn.ratio4": 0.14894254295153733,
+  "pf.uni_rn.ratio8": 0.3062101368247713,
+  "pf.uni_rn.updates": 12,
+  "pf.uni_sr.changed_pct12": 31.42752839515659,
+  "pf.uni_sr.changed_pct4": 21.072679244217092,
+  "pf.uni_sr.changed_pct8": 27.47601016918555,
+  "pf.uni_sr.frozen": 0.0,
+  "pf.uni_sr.held_gb": 36.662875175476074,
+  "pf.uni_sr.mismatch": 0,
+  "pf.uni_sr.move12": 0.1758270263671875,
+  "pf.uni_sr.move4": 0.096221923828125,
+  "pf.uni_sr.move8": 0.1417388916015625,
+  "pf.uni_sr.n_active": 17205311,
+  "pf.uni_sr.oom": 0,
+  "pf.uni_sr.rate": 1e-05,
+  "pf.uni_sr.ratio12": 1.0030665443187092,
+  "pf.uni_sr.ratio4": 1.0523098337300507,
+  "pf.uni_sr.ratio8": 1.0069803150793648,
+  "pf.uni_sr.updates": 12
+ },
+ "p3_full_rn": {
+  "arm": "full",
+  "kl_master": [
+   0.009382589113894177,
+   0.027497636136771964,
+   0.08908542602900335
+  ],
+  "kl_served": [
+   4.873946103358833e-07,
+   3.2368292753788944e-06,
+   1.1733970852745032e-05
+  ],
+  "lr": 1e-07,
+  "round": "rn",
+  "served_over_master": [
+   5.194670729150087e-05,
+   0.00011771300119323189,
+   0.0001317159425036013
+  ],
+  "steps": [
+   4,
+   8,
+   12
+  ]
+ },
+ "p3_full_sr": {
+  "arm": "full",
+  "kl_master": [
+   0.027023093048392375,
+   0.07691975405523166,
+   0.15356716249178137
+  ],
+  "kl_served": [
+   0.026564176511207342,
+   0.07782710129158467,
+   0.15628724199791363
+  ],
+  "lr": 1e-07,
+  "round": "sr",
+  "served_over_master": [
+   0.9830176162157598,
+   1.0117960236287482,
+   1.0177126376628716
+  ],
+  "steps": [
+   4,
+   8,
+   12
+  ]
+ },
+ "p3_uni_rn": {
+  "arm": "uniform",
+  "kl_master": [
+   0.012165605273892882,
+   0.05076698149645201,
+   0.19402593263578952
+  ],
+  "kl_served": [
+   0.0018119761860382396,
+   0.0155453643502092,
+   0.08581331542517597
+  ],
+  "lr": 1e-05,
+  "round": "rn",
+  "served_over_master": [
+   0.14894254295153733,
+   0.3062101368247713,
+   0.44227755671329816
+  ],
+  "steps": [
+   4,
+   8,
+   12
+  ]
+ },
+ "p3_uni_sr": {
+  "arm": "uniform",
+  "kl_master": [
+   0.012995548193017799,
+   0.0770527763923737,
+   0.22852405781726462
+  ],
+  "kl_served": [
+   0.013675343158225422,
+   0.07759062904933231,
+   0.22922483696845256
+  ],
+  "lr": 1e-05,
+  "round": "sr",
+  "served_over_master": [
+   1.0523098337300507,
+   1.0069803150793648,
+   1.0030665443187092
+  ],
+  "steps": [
+   4,
+   8,
+   12
+  ]
+ }
+}

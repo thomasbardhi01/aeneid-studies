@@ -9,3 +9,19 @@ __pycache__/
 .venv/
 .pytest_cache/
 *.egg-info/
+# model weights and run artefacts
+*.pt
+*.pth
+*.bin
+*.gguf
+*.ckpt
+*.onnx
+**/runs/
+wandb/
+.DS_Store
+
+# studies/01-sparse-rl-lr publishes its raw result files: per-problem 0/1 correctness, KL branch records and
+# hashes. No weights, no benchmark question text, no model generations. These two lines re-include that folder,
+# which **/data/ and **/runs/ would otherwise hide.
+!studies/01-sparse-rl-lr/data/
+!studies/01-sparse-rl-lr/data/**

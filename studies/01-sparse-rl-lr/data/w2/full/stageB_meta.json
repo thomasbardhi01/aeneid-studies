@@ -1,0 +1,52 @@
+{
+ "audit": {
+  "kl_selftest": {
+   "got": 50.28047877546599,
+   "ref": 50.28048035732691,
+   "self": 0.0
+  },
+  "kl_base_base_fp32_repeat": 0.0,
+  "kl_fp32base_vs_bf16base": 0.04360329527679137,
+  "adam_check": {
+   "grad_norm_torch": 0.005440973676741123,
+   "grad_norm_mine": 0.005440973705048323,
+   "max_diff_inside_in_units_of_lr": 0.0007450580596923828,
+   "max_move_outside_mask": 0.0,
+   "tensors_checked": 31
+  },
+  "frozen_max_move_outside_mask": {
+   "M1_s0": 0.0,
+   "M1_s1": 0.0,
+   "M2_s0": 0.0,
+   "M2_s1": 0.0
+  },
+  "engine_equals_trainer_after_runs": true
+ },
+ "ref_stats": [
+  {
+   "reward": 0.65625,
+   "groups_with_signal": 4,
+   "mean_len": 351.625
+  },
+  {
+   "reward": 0.28125,
+   "groups_with_signal": 3,
+   "mean_len": 360.96875
+  },
+  {
+   "reward": 0.125,
+   "groups_with_signal": 2,
+   "mean_len": 481.71875
+  },
+  {
+   "reward": 0.15625,
+   "groups_with_signal": 2,
+   "mean_len": 516.84375
+  }
+ ],
+ "cos_consecutive_batches": [],
+ "eval_tokens": 31365,
+ "n_eval": 64,
+ "n_eval_traj": 48,
+ "seconds": 4471.680972337723
+}

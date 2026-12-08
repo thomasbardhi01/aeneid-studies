@@ -1,0 +1,26 @@
+{
+ "bf16_repeat_same_weights": 0.0,
+ "fp32_vs_bf16_arithmetic_same_weights": 0.026335893730194668,
+ "rows": [
+  {
+   "weights_changed_by_1_to_2_bf16_steps": 1,
+   "KL_bf16_arithmetic": 0.007202100373532364,
+   "KL_fp32_arithmetic": 5.594256900214305e-09
+  },
+  {
+   "weights_changed_by_1_to_2_bf16_steps": 84,
+   "KL_bf16_arithmetic": 0.04005080122696064,
+   "KL_fp32_arithmetic": 1.629329902286634e-08
+  },
+  {
+   "weights_changed_by_1_to_2_bf16_steps": 9996,
+   "KL_bf16_arithmetic": 0.04479693958871205,
+   "KL_fp32_arithmetic": 6.067959168133684e-07
+  },
+  {
+   "weights_changed_by_1_to_2_bf16_steps": 1000020,
+   "KL_bf16_arithmetic": 0.05823637825905081,
+   "KL_fp32_arithmetic": 5.566273870900063e-05
+  }
+ ]
+}

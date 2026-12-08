@@ -1,0 +1,1549 @@
+report_audit.py
+
+==== S1. W2 Stage B: the Fisher-mass rule (P3 = 0.5 * rate^2 * sum of Fisher in the mask), three error definitions
+rows 126; main (M0..M5) 108; small-step (1e-6 <= K_fp32 <= 0.05) 57; gradient batches 3
+formula check K_pred_P3 / (0.5*lr^2*sumF_B): 1.0000
+slope of log K against log rate, per mask and batch, small-step: min 1.974 max 2.006 (n=18)
+DEF A (absolute, no fitted constant; observed K / P3; >1 = rule under-predicts movement)
+  all main branches [pre-registered H1 set]: n=108 median KL factor 257.3 (rate factor 16.0); min 32.5 max 26637; share observed>predicted 1.00
+  small-step branches: n=57 median KL factor 183.0 (rate factor 13.5); min 34.4 max 25086; share observed>predicted 1.00
+DEF B (relative to full: rule says C(M)/C(full) = Fisher share phi) and per-mask table
+  mask density phi C_ratio_observed equal-KL_rate_multiplier_observed rule_multiplier  A_KL_factor  B_KL_factor B_rate_factor
+  M0 1 1 1 1.0 1.00 22395.7 1.0 1.00
+  M1 0.01 0.012787 0.0001009 99.5 8.84 176.8 126.7 11.25
+  M2 0.01 0.86583 0.02643 6.2 1.07 683.8 32.8 5.72
+  M3 0.01 0.017025 0.0002046 69.9 7.66 269.2 83.2 9.12
+  M4 0.001 0.00051387 1.001e-06 999.3 44.11 43.6 513.2 22.65
+  M5 0.001 0.80452 0.004899 14.3 1.11 136.4 164.2 12.81
+  B rate factor over 5 masks: min 5.7 median 11.3 max 22.7; identity B = A(full)/A(mask) max rel. error 2.22e-16
+  M0 C ratio by batch: 1 1 1 ; C(M) max/min over batches 1.32
+  M1 C ratio by batch: 9.953e-05 9.967e-05 0.0001017 ; C(M) max/min over batches 1.30
+  M2 C ratio by batch: 0.02605 0.03157 0.03296 ; C(M) max/min over batches 1.27
+  M3 C ratio by batch: 0.0002016 0.000218 0.0002331 ; C(M) max/min over batches 1.24
+  M4 C ratio by batch: 9.867e-07 1.02e-06 1.015e-06 ; C(M) max/min over batches 1.33
+  M5 C ratio by batch: 0.004417 0.005936 0.006265 ; C(M) max/min over batches 1.37
+H2 (pre-registered, W2 proposal v0.3 section 6): on masks of the SAME density, does Fisher mass (P3) predict one-step KL better than density (P1 = 0.5*lr^2*Tr(F)*p)? Measured as H1 is measured, median |log2(observed/predicted)|, reported as an error factor. The locked text does not fix this choice; see the note under the table.
+  1% set (M1 uniform, M2 top-Fisher, M3 tensor-matched) | all branches | n=54 | P3 error factor 297.2x | P1 error factor 506.0x | P3 better (the H2 direction)
+  1% set (M1 uniform, M2 top-Fisher, M3 tensor-matched) | small-step | n=30 | P3 error factor 244.6x | P1 error factor 416.5x | P3 better (the H2 direction)
+  0.1% set (M4 uniform, M5 top-Fisher) | all branches | n=36 | P3 error factor 124.2x | P1 error factor 3434.9x | P3 better (the H2 direction)
+  0.1% set (M4 uniform, M5 top-Fisher) | small-step | n=18 | P3 error factor 76.0x | P1 error factor 1544.8x | P3 better (the H2 direction)
+  both sets pooled | all branches | n=90 | P3 error factor 186.9x | P1 error factor 506.0x | P3 better (the H2 direction)
+  both sets pooled | small-step | n=48 | P3 error factor 176.8x | P1 error factor 416.5x | P3 better (the H2 direction)
+  per mask, all branches: M1 P3 177.4x P1 226.9x; M2 P3 683.7x P1 59202.1x; M3 P3 273.6x P1 465.8x; M4 P3 44.9x P1 23.0x; M5 P3 139.3x P1 112074.2x
+  The locked text does not fix H2's error measure: section 6 says only that P3 has 'a lower prediction error' than P1, and section 5 gives P1 as 'density p', so the scale 0.5*lr^2*Tr(F)*p above is this script's choice. We read the measure as H1's, which is the DEF A line above, and print two other readings beside it. Nothing here is a second pre-registered test.
+  READING 2, DEF B: predict C(M)/C(full) instead of the absolute KL, which measures each mask against full training, so full training's own error enters every ratio. There is no factor common to every branch: observed/P3 is 22396 for full training and 44 to 684 over the five masks, and a mask's DEF B error is the first divided by the second. P3 says the Fisher share phi, P1 says the density p. Two-sided error factor, because P3 over-predicts the ratio on every mask while P1 over-predicts on some masks and under-predicts on others. C ratios from the small-step branches:
+      M1 | observed C ratio 0.0001009 | P3 predicts phi 0.012787, error 126.7x (over) | P1 predicts p 0.01, error 99.1x (over) | closer: P1 (density)
+      M2 | observed C ratio 0.02643 | P3 predicts phi 0.86583, error 32.8x (over) | P1 predicts p 0.01, error 2.6x (under) | closer: P1 (density)
+      M3 | observed C ratio 0.0002046 | P3 predicts phi 0.017025, error 83.2x (over) | P1 predicts p 0.01, error 48.9x (over) | closer: P1 (density)
+      M4 | observed C ratio 1.001e-06 | P3 predicts phi 0.00051387, error 513.2x (over) | P1 predicts p 0.001, error 998.8x (over) | closer: P3 (Fisher mass)
+      M5 | observed C ratio 0.004899 | P3 predicts phi 0.80452, error 164.2x (over) | P1 predicts p 0.001, error 4.9x (under) | closer: P1 (density)
+      DEF B VERDICT: P1 (density) is closer on 4 of the 5 equal-density masks, which REVERSES the DEF A verdict above. On all branches rather than the small-step ones it is 4 of 5, the same way.
+      WHY THEY DISAGREE: both rules under-predict every equal-density branch (P3 on 90 of 90, P1 on 90 of 90), so DEF A rewards whichever prediction is larger and compares levels, not shapes. A free constant shows it: multiply P1 by 5 and change nothing else, and P1 wins DEF A, 101x against 187x pooled.
+      Fitting one constant per rule IS a comparison of shapes, and P3 wins it, but the margin depends on how the constant is set. Constant = median observed/predicted, as S9 does: P3 1.61x against P1 21.95x pooled. Constant chosen to minimise each rule's own median error: P3 1.60x against P1 5.29x.
+  READING 3, CHOSEN AFTER THE DATA: equal-density masks against each other, which needs neither an overall scale nor full training. Density predicts no difference at all inside a set, so its prediction is 1:
+      M2 / M1 | observed 261.9 | phi predicts 67.71, error 3.9x | density predicts 1, error 261.9x
+      M3 / M1 | observed 2.027 | phi predicts 1.331, error 1.5x | density predicts 1, error 2.027x
+      M2 / M3 | observed 129.2 | phi predicts 50.86, error 2.5x | density predicts 1, error 129.2x
+      M5 / M4 | observed 4893 | phi predicts 1566, error 3.1x | density predicts 1, error 4893x
+      phi orders 4 of 4 within-set pairs correctly and its ratios are out by 1.5x to 3.9x, where density predicts no difference. The ordering does not depend on the normalisation; the comparison of sizes belongs to this reading, which was chosen after the data.
+  SIGN TEST over the gradient batches, pooled equal-density sets, DEF A: P3 is the better of the two on 3 of 3 batches. Two-sided sign test p = 0.25, which is the smallest p that 3 batches can give, so this is a direction check and not an interval.
+  H2 bootstrap over gradient batches (proposal v0.3 line 150; COMPUTED AFTER THE FACT, not at the pre-registered time). All 27 resamples of the 3 real batches with replacement, enumerated rather than sampled. 27 resamples recombine the same 3 batches: read the ranges as a spread, not as an interval.
+      1% set (M1, M2, M3) | P1 error divided by P3 error: no constant 1.70 to 1.70 ; median-ratio constant fitted inside each resample 1.2 to 1.4 | P3 the better in every form shown, in 27 of 27 resamples, which recombine the same 3 batches
+      0.1% set (M4, M5) | P1 error divided by P3 error: no constant 24.64 to 28.66 ; median-ratio constant fitted inside each resample 22.1 to 26.8 | P3 the better in every form shown, in 27 of 27 resamples, which recombine the same 3 batches
+      both sets pooled | P1 error divided by P3 error: no constant 2.34 to 2.75 ; median-ratio constant fitted inside each resample 12.5 to 16.1 ; minimising constant 3.04 to 3.49 | P3 the better in every form shown, in 27 of 27 resamples, which recombine the same 3 batches
+      H1 over all 108 main branches, same resamples: its median error with no fitted constant runs 238 to 297 as a KL factor, far outside its factor-of-2 bar, so H1 fails in every resample. Every branch under-predicts, so that figure is also the median observed/predicted ratio; with that constant fitted the median residual runs 1.88 to 2.25, and with the minimising constant 1.88 to 2.02. Both dip below 2 in some resamples, so the verdict rests on the unfitted figure and not on these.
+DEF C (one fitted global constant, small-step): constant = KL factor 183.0; median residual KL factor 1.51 (rate 1.23); worst 137 (rate 11.7) at mask M0 batch 0 rate_index 0
+
+==== S2. W2 checks: prospective test of the post hoc rule P9 = (sum over mask of sqrt(Fisher))^2 on 4 new masks
+predictions written (UTC): 2026-12-07T03:25:54Z ; pass rule: measured rate multiplier within a factor 1.5 of the prediction, for at least 3 of 4 new masks
+gradient batches: [(0, 'real'), (1, 'real'), (2, 'null')]
+  mask definitions. 'plan' = the sentence in prereg/ADDENDUM_3_checks_before_data.md (written before the data); 'code' = the line in w2/w2_checks.py that built the mask; count and density from checks_predictions.json. FA = diagonal Fisher on half A; t[f] = threshold of the top fraction f of all weights by FA.
+  M1 | count 17205311 | density 0.010000 | plan: (control mask of Stage B, repeated) | code: masks["M1"] = {x: A.nz(torch.rand(v.shape, device="cuda", generator=g1) < 0.01) for x, v in FA.items()}
+  M2 | count 17205750 | density 0.010000 | plan: (control mask of Stage B, repeated) | code: masks["M2"] = {x: A.nz(v > t[0.01]) for x, v in FA.items()}
+  N1 | count 5161725 | density 0.003000 | plan: N1: top-Fisher 0.3% | code: masks["N1"] = {x: A.nz(v > t[0.003]) for x, v in FA.items()}
+  N2 | count 51609029 | density 0.029995 | plan: N2: uniform random 3% | code: masks["N2"] = {x: A.nz(torch.rand(v.shape, device="cuda", generator=g2) < 0.03) for x, v in FA.items()}
+  N3 | count 17205746 | density 0.010000 | plan: N3: "second band": the weights ranked between the top 1% and the top 2% by Fisher | code: masks["N3"] = {x: A.nz((v > t[0.02]) & (v <= t[0.01])) for x, v in FA.items()}
+  N4 | count 17170851 | density 0.009980 | plan: N4: mixture: top-Fisher 0.5% plus uniform random 0.5% | code: masks["N4"] = {x: A.nz((v > t[0.005]) | (torch.rand(v.shape, device="cuda", generator=g3) < 0.005)) for x, v in FA.items()}
+  mask kind  P9_predicted_rate_multiplier  observed_by_batch  median_observed  pred/obs  within_1.5  Fisher-mass(P3)_predicted_multiplier
+  M1 fitted-on 99.81 [99.96 99.18] 99.57 1.002 PASS 8.88
+  M2 fitted-on 8.61 [6.46 5.63] 6.05 1.423 PASS 1.07
+  N1 new 14.30 [11.34 9.07] 10.21 1.401 PASS 1.09
+  N2 new 33.32 [33.55 33.66] 33.60 0.992 PASS 5.59
+  N3 new 23.28 [15.31 14.34] 14.82 1.571 FAIL 7.57
+  N4 new 10.99 [8.68 7.33] 8.00 1.374 PASS 1.08
+  new masks passing: 3 of 4 -> rule PASSED
+  Reading 3 of the H2 block in S1, carried over to every mask here at about 1% density (M1 density 0.010000; M2 density 0.010000; N3 density 0.010000; N4 density 0.009980). Observed C ratio is the median over the real batches; phi is the Fisher share in checks_predictions.json:
+      M2 / M1 | observed 275 | phi predicts 68.35, error 4.0x | density predicts 1, error 275x
+      N3 / M1 | observed 45.28 | phi predicts 1.375, error 32.9x | density predicts 1, error 45.28x
+      N4 / M1 | observed 158.2 | phi predicts 67.08, error 2.4x | density predicts 1, error 158.2x
+      M2 / N3 | observed 6.073 | phi predicts 49.71, error 8.2x | density predicts 1, error 6.073x
+      M2 / N4 | observed 1.739 | phi predicts 1.019, error 1.7x | density predicts 1, error 1.739x
+      N4 / N3 | observed 3.493 | phi predicts 48.79, error 14.0x | density predicts 1, error 3.493x
+      phi orders 6 of 6 pairs correctly here too, but its errors run 1.7x to 32.9x, and on 2 of the 6 pairs it is FURTHER off than predicting no difference at all. The closeness seen on the Stage B masks in S1 does not carry over to these.
+  no-reward (coin-flip) batch, C ratio to full: M1 9.918e-05; M2 0.02145 | real batches: M1 0.0001001 0.0001017; M2 0.02396 0.03152
+  C(full) by batch: 3.1e+12 3.81e+11 6.22e+11 ; max/min 8.2 (rate factor 2.9)
+
+==== S3. W1 learning-rate sweep (dev set, 120 updates, seed 100, greedy batch scoring) and the reject rule
+reject rule (W1 card v2.2): over the LAST 12 updates against the FIRST 10 updates: (i) mean response length >= 2.0x, or (ii) >= 50% of responses hit the token cap, or (iii) mean token entropy < 0.25x. Choice: highest dev among not rejected; ties to the lower rate.
+  family rate dev_correct/500 length_ratio entropy_ratio cap_fraction rejected(L=length C=cap E=entropy) updates_logged
+  fisher 5e-07 265 1.26 0.784 0.003 no 120
+  fisher 1e-06 280 1.31 0.323 0.005 no 120
+  fisher 3e-06 302 1.49 0.213 0.010 yes:E 120
+  fisher 1e-05 284 1.76 0.187 0.049 yes:E 120
+  fisher 3e-05 158 0.80 0.275 0.029 no 120
+  fisher 0.0001 None 1.70 0.061 1.000 yes:CE 35
+    -> fisher: chosen rate 1e-06 (dev 280). Best raw dev: rate 3e-06 (dev 302). Best-raw / chosen rate = 3.0x.
+       entropy ratio minus the 0.25 reject line: chosen rate 1e-06: +0.073 (above the line, kept) ; rejected rate 3e-06: -0.037 ; rejected rate 1e-05: -0.063 ; rejected rate 0.0001: -0.189
+  full 1.5e-07 239 1.07 0.917 0.008 no 120
+  full 5e-07 298 1.30 0.371 0.003 no 120
+  full 1e-06 302 1.40 0.188 0.005 yes:E 120
+  full 3e-06 282 1.17 0.196 0.003 yes:E 120
+    -> full: chosen rate 5e-07 (dev 298). Best raw dev: rate 1e-06 (dev 302). Best-raw / chosen rate = 2.0x.
+       entropy ratio minus the 0.25 reject line: chosen rate 5e-07: +0.121 (above the line, kept) ; rejected rate 1e-06: -0.062 ; rejected rate 3e-06: -0.054
+  rand 3e-06 258 1.16 0.869 0.000 no 120
+  rand 1e-05 290 1.30 0.265 0.008 no 120
+  rand 3e-05 309 1.41 0.205 0.005 yes:E 120
+  rand 0.0001 295 1.29 0.247 0.016 yes:E 120
+    -> rand: chosen rate 1e-05 (dev 290). Best raw dev: rate 3e-05 (dev 309). Best-raw / chosen rate = 3.0x.
+       entropy ratio minus the 0.25 reject line: chosen rate 1e-05: +0.015 (above the line, kept) ; rejected rate 3e-05: -0.045 ; rejected rate 0.0001: -0.003
+
+==== S4. W1 Fisher estimator and mask (from w1_run.py do_fisher and fisher_report.json)
+formula: F_j = sum over i=1..N of ( d/d theta_j  sum_t log p_theta(y_i,t | x_i, y_i,<t) )^2 ; one response y_i per prompt, sampled from the base model at temperature 1; gradient of the summed token log-probability of the whole response; no division by N or by length; base weights (step 0).
+mask: the k weights with the largest F_j over ALL tensors (one global threshold found by bisection); one mask for all seeds.
+N prompts 256 (first N of the training pool; sha 8758077453ab0f0c); total weights 1720574976; k target 17205750; k actual 17205749; threshold 7.19814
+W2 Fisher (Stage A): see stageA_report.json; 2 x 800 prompts, split halves A and B (masks chosen on A, mass measured on B).
+
+==== S5. W1 arms, seeds and pairing (from each run's result.json)
+pairing rule in the runner: prompt batch at update s = Random(seed*100003 + s).sample(train, 4); engine sampling seed = seed; random-mask seed = seed. So runs with the same seed see the same prompt order in every arm; sampled responses differ once weights differ.
+  arm mode rate seeds updates trainable_weights (one number when every seed has the same count, else one per seed) dev_correct_per_seed dev_mean%
+  a0 full 5e-07 [100] 0 1720574976 [218] 43.6
+  a1 full 5e-07 [0, 1, 2] 300 1720574976 [309, 301, 293] 60.2
+  a2 fisher 5e-07 [0, 1, 2] 300 17205749 [290, 300, 299] 59.3
+  a3 uniform 5e-07 [0, 1, 2] 300 [17211783, 17199976, 17202130] [221, 216, 230] 44.5
+  a4 fspread 5e-07 [0, 1, 2] 300 17205749 [231, 235, 240] 47.1
+  a5 uniform 1e-05 [0, 1, 2] 300 [17211783, 17199976, 17202130] [290, 295, 306] 59.4
+  a6 fisher 1e-06 [0, 1, 2] 300 17205749 [309, 311, 311] 62.1
+  a7 null 5e-07 [0, 1] 300 1720574976 [232, 217] 44.9
+
+==== S6. W1 sealed MATH-500: two scorings of the same BF16 weight files, both in batch mode, greedy
+  run first_scoring second_scoring difference flips_of_500 mean@4_second(%)
+  base 257 257 +0 0 23.45
+  runs/a1_s0 333 329 -4 34 59.25
+  runs/a1_s1 324 324 +0 34 59.50
+  runs/a1_s2 334 330 -4 18 57.90
+  runs/a2_s0 323 322 -1 33 52.65
+  runs/a2_s1 324 327 +3 35 55.10
+  runs/a2_s2 327 332 +5 29 54.60
+  runs/a3_s0 284 277 -7 19 26.05
+  runs/a3_s1 282 276 -6 24 25.95
+  runs/a3_s2 283 283 +0 26 26.45
+  runs/a4_s0 289 291 +2 24 26.85
+  runs/a4_s1 293 295 +2 22 28.05
+  runs/a4_s2 301 297 -4 24 29.10
+  runs/a5_s0 317 313 -4 22 57.10
+  runs/a5_s1 322 326 +4 24 57.40
+  runs/a5_s2 320 321 +1 17 58.35
+  runs/a6_s0 319 324 +5 15 58.30
+  runs/a6_s1 323 317 -6 30 57.50
+  runs/a6_s2 329 331 +2 16 60.55
+  runs/a7_s0 267 260 -7 35 24.20
+  runs/a7_s1 243 247 +4 24 22.65
+  trained runs: flips min 15 max 35 (3.0% to 7.0% of items); run total change min -7 max +5 problems (-1.4 to +1.0 pts); base flips 0
+  arm first_mean% second_mean% change_pts mean@4% (seeds)
+  a1 66.07 65.53 -0.53 58.88 (3)
+  a2 64.93 65.40 +0.47 54.12 (3)
+  a3 56.60 55.73 -0.87 26.15 (3)
+  a4 58.87 58.87 +0.00 28.00 (3)
+  a5 63.93 64.00 +0.07 57.62 (3)
+  a6 64.73 64.80 +0.07 58.78 (3)
+  a7 51.00 50.70 -0.30 23.43 (2)
+  largest arm-mean change between scorings: 0.87 pts. Base: greedy 257/500, mean@4 23.45%
+  Wilson 95% interval for one run at the base rate: 47.0 to 55.8 %
+  W2 repeat check (greedy, the 500 DEV problems, not the sealed test; base weights and the trained weights of a1_s0; 'seq' = one prompt per call, first 60 problems): base_a_vs_base_b: n 500 identical outputs 278 score flips 26 correct [223, 223]; base_a_vs_base_c: n 500 identical outputs 287 score flips 30 correct [223, 215]; trained_a_vs_trained_b: n 500 identical outputs 219 score flips 30 correct [304, 306]; trained_seq_a_vs_trained_seq_b: n 60 identical outputs 60 score flips 0 correct [37, 37]; trained_a_vs_seq_a: n 60 identical outputs 26 score flips 6 correct [39, 37]; base_a_vs_seq_a: n 60 identical outputs 31 score flips 4 correct [21, 21]
+
+==== S7. BF16 floor (W2 Stage B floor report and the engine check)
+  trainer: KL between two BF16 passes on the same weights 0; FP32 against BF16 arithmetic on the same weights 0.0263
+  weights moved by 1-2 BF16 steps: 1 -> KL in BF16 arithmetic 0.0072 ; in FP32 arithmetic 5.59e-09
+  weights moved by 1-2 BF16 steps: 84 -> KL in BF16 arithmetic 0.0401 ; in FP32 arithmetic 1.63e-08
+  weights moved by 1-2 BF16 steps: 9996 -> KL in BF16 arithmetic 0.0448 ; in FP32 arithmetic 6.07e-07
+  weights moved by 1-2 BF16 steps: 1000020 -> KL in BF16 arithmetic 0.0582 ; in FP32 arithmetic 5.57e-05
+  engine: repeat RMS log-prob difference 0 (tokens 6712)
+  weights changed 1 -> engine RMS 0.0096 ; trainer BF16 RMS 0.0086 ; FP32 arithmetic RMS 7.27e-06
+  weights changed 84 -> engine RMS 0.0181 ; trainer BF16 RMS 0.0160 ; FP32 arithmetic RMS 1.16e-05
+  weights changed 9996 -> engine RMS 0.0186 ; trainer BF16 RMS 0.0164 ; FP32 arithmetic RMS 6.08e-05
+  common rate 1e-5, one step, by mask (median over batches): M0 K_fp32 7.93 K_bf16 0.515; M1 K_fp32 0.00229 K_bf16 0.0497; M2 K_fp32 0.547 K_bf16 0.108; M3 K_fp32 0.00463 K_bf16 0.0518; M4 K_fp32 2.28e-05 K_bf16 0.0492; M5 K_fp32 0.11 K_bf16 0.0808
+  BF16 floor: median K_bf16 over branches with K_fp32 < 1e-3: 0.0484 (n=54)
+
+==== S9. The W2 gate (proposal v0.3, section 7: stop and write the negative result if ANY of four conditions is true), recomputed here from the raw files
+  C1 'median |log2(K_obs/K_pred)| above 1 AND P3 not better than P1 on same-density masks': median error factor 257.3x (above 2, so the first half holds), P3 186.9x against P1 506.0x on the equal-density masks under DEF A, the measure C1's own first half names (P3 IS better, so the second half does not). C1 DOES NOT FIRE. Under DEF B, which predicts each mask's ratio to full training instead of its absolute KL, P1 is closer on 4 of the 5 equal-density masks (S1 prints the per-mask table), so a referee who reads H2's 'prediction error' as error relative to full training would score C1 as FIRING. The gate outcome is the same either way, because condition 3 fires.
+  C2 'the prediction works only in FP32 and not in the BF16 rollout model' (locked form, Addendum 1 item 10: true only if the FP32 error passes and the BF16 error does not): on the 66 branches where at least 1% of masked weights changed in BF16, P3's error is 549.8x against the BF16 KL and 180.9x against the FP32 KL of the same branches. The FP32 error does not pass, so C2 DOES NOT FIRE.
+  C3 'the prediction breaks within 10 updates': 6 runs, masks M0 M1 M2, seeds 0 1, updates 1 to 10, each mask at its own W1 rate (M0 5e-07; M1 1e-05; M2 1e-06). 48 evaluation responses, sampled from the BASE policy rather than the current one, an approximation stated in the addendum itself.
+      Rates and seeds are fixed in Addendum 1 item 8; the 48 responses and the base-policy sampling are item 1.
+      Locked definition, Addendum 1 item 9, written before any Stage A or B data: take (step FP32 KL / rate squared) for a mask, divide by the same quantity for M0, and compare that observed ratio with the ratio of their Fisher mass; the gate fires if the median |log2(observed/predicted)| over updates 2 to 10, on the mean of the two seeds, is above 1 for M1 or for M2 against M0.
+      M1 against M0 | Fisher-mass rule (the locked comparison): median |log2| 7.783, error factor 220.3x -> above 1, so this mask fires | single-step measured C ratio (POST HOC, not part of item 9): median |log2| 0.798, error factor 1.739x
+      M2 against M0 | Fisher-mass rule (the locked comparison): median |log2| 5.691, error factor 51.7x -> above 1, so this mask fires | single-step measured C ratio (POST HOC, not part of item 9): median |log2| 0.657, error factor 1.577x
+      C3 FIRES on both masks. All four figures are identical to the ones in data/w2/full/gate_summary.json; data/ records no author, timestamp or source code for that file, so this is a match between two computations of the same locked rule and not a check of its provenance.
+      Also required by item 9, 'Absolute P3 and P4 errors are reported too', and absent from earlier drafts of this note. Same updates and seed averaging, no ratio to full:
+        M0 | P3 18918x | P4 102242x
+        M1 | P3 77x | P4 454x
+        M2 | P3 437x | P4 1925x
+      POST HOC sensitivity of the C-ratio comparison only, because item 9 does not define it: repeating it on cumulative KL instead of per-step, and on each seed alone, or on both seeds POOLED rather than averaged as item 9 averages them, gives these readings. The pooled rows are therefore not the locked quantity: per-step M2 reads 2.33x where the locked average reads 1.577x.
+        cumulative KL from base, both seeds | M1: P3 194x, C ratio 1.53x | M2: P3 109x, C ratio 3.33x
+        cumulative KL from base, seed 0 | M1: P3 211x, C ratio 1.67x | M2: P3 38x, C ratio 1.74x
+        cumulative KL from base, seed 1 | M1: P3 184x, C ratio 1.45x | M2: P3 160x, C ratio 4.87x
+        per-step KL, both seeds | M1: P3 221x, C ratio 1.74x | M2: P3 54x, C ratio 2.33x
+        per-step KL, seed 0 | M1: P3 226x, C ratio 1.78x | M2: P3 20x, C ratio 1.66x
+        per-step KL, seed 1 | M1: P3 213x, C ratio 1.68x | M2: P3 125x, C ratio 3.82x
+        Across those readings the Fisher-mass rule is out by 20x to 226x and the C ratio by 1.45x to 4.87x, so the gate outcome does not depend on the reading, but the C ratio's accuracy does: its worst reading is 4.87x.
+  C4 'KL is not monotonic in eta^2 * phi': no threshold for this condition was fixed in advance, in the proposal or in Addendum 1, so how it is scored is OUR POST HOC CHOICE and the verdict below is a judgement, not a pre-registered test.
+      Within each mask and gradient batch, where only the rate varies: 0 of 270 pairs of branches are out of order. Across all 108 pre-registered branches together, where the mask varies too: 403 of 5778 pairs are out of order, and the Spearman rank correlation of K_fp32 with the P3 prediction is 0.9510. gate_summary.json gives 0.9477 for that correlation and we could not reproduce that value; nothing here turns on it.
+      We read that as monotonic in the rate, and close to monotonic across masks, and we DO NOT TREAT C4 AS FIRING. A stricter reading of the same numbers is available to a referee.
+  GATE OUTCOME: condition 3 fired on both masks; conditions 1, 2 and 4 did not. The gate was therefore not passed, and the rate-selection Stage C of proposal v0.3 was not run. A different Stage C, on BF16 export rounding, was approved later and locked (prereg/W2_stageC_plan_v0.2_LOCKED.md) and its preflight ran (w2/c/); its main runs never ran, and data/ holds no record of that decision or its reason, so nothing here attributes it to this gate.
+  H2 with one constant fitted per rule inside each mask set, for comparison with the no-constant form in S1. Two constants are printed, because the choice changes the margin: 'median' is the median of observed/predicted on that set, and 'minimising' is the constant that makes each rule's own median error as small as it can be.
+      1% set (M1, M2, M3) | n=54 | P3 median 1.68x minimising 1.55x ; P1 median 2.23x minimising 1.70x
+      0.1% set (M4, M5) | n=36 | P3 median 2.17x minimising 1.82x ; P1 median 52.78x minimising 50.07x
+      both sets pooled | n=90 | P3 median 1.61x minimising 1.60x ; P1 median 21.95x minimising 5.29x
+  DEF C over ALL 108 pre-registered branches (not only the small-step ones): constant = KL factor 257.3; median residual KL factor 2.08 with that median-ratio constant and 1.99 with the constant that minimises the residual, so whether this reading clears a factor of 2 depends on how the constant is set. The 1.51 reported in S1 is the small-step subset only.
+
+==== S8. Headline contrasts (sealed MATH-500, 500 problems; every difference in percentage points, 'pts')
+  interval definition (W1 card v2.2): 95% percentile interval from a paired bootstrap over the 500 problems with seeds resampled (10000 resamples, generator seed 0; same problem draw and same seed draw for both arms of a contrast). With 3 seeds (2 for a7, 1 for base) the seed part is coarse; per-seed values are printed. The interval does NOT cover the batch-scoring noise in S6.
+  rate ratios: a5/a3 (random 1% tuned / shared) = 20x ; a5/a1 (random 1% tuned / full) = 20x ; a6/a2 (Fisher tuned / shared) = 2x
+  ARM TABLE (Figure 1): arm metric mean% [95% interval] per-seed%
+  base | Base | greedy_first | 51.40 [47.00, 55.80] | 51.40
+  base | Base | greedy_second | 51.40 [47.00, 55.80] | 51.40
+  base | Base | mean@4_second | 23.45 [21.15, 25.80] | 23.45
+  a1 | Full 5e-7 | greedy_first | 66.07 [62.00, 70.00] | 66.60 64.80 66.80
+  a1 | Full 5e-7 | greedy_second | 65.53 [61.60, 69.47] | 65.80 64.80 66.00
+  a1 | Full 5e-7 | mean@4_second | 58.88 [55.43, 62.30] | 59.25 59.50 57.90
+  a2 | Fisher 1% 5e-7 (shared) | greedy_first | 64.93 [61.00, 68.93] | 64.60 64.80 65.40
+  a2 | Fisher 1% 5e-7 (shared) | greedy_second | 65.40 [61.40, 69.40] | 64.40 65.40 66.40
+  a2 | Fisher 1% 5e-7 (shared) | mean@4_second | 54.12 [50.58, 57.60] | 52.65 55.10 54.60
+  a3 | Random 1% 5e-7 (shared) | greedy_first | 56.60 [52.33, 60.80] | 56.80 56.40 56.60
+  a3 | Random 1% 5e-7 (shared) | greedy_second | 55.73 [51.47, 60.00] | 55.40 55.20 56.60
+  a3 | Random 1% 5e-7 (shared) | mean@4_second | 26.15 [23.90, 28.48] | 26.05 25.95 26.45
+  a5 | Random 1% 1e-5 (tuned) | greedy_first | 63.93 [60.00, 67.93] | 63.40 64.40 64.00
+  a5 | Random 1% 1e-5 (tuned) | greedy_second | 64.00 [59.87, 68.20] | 62.60 65.20 64.20
+  a5 | Random 1% 1e-5 (tuned) | mean@4_second | 57.62 [54.20, 61.08] | 57.10 57.40 58.35
+  a6 | Fisher 1% 1e-6 (tuned) | greedy_first | 64.73 [60.67, 68.80] | 63.80 64.60 65.80
+  a6 | Fisher 1% 1e-6 (tuned) | greedy_second | 64.80 [60.67, 68.93] | 64.80 63.40 66.20
+  a6 | Fisher 1% 1e-6 (tuned) | mean@4_second | 58.78 [55.15, 62.45] | 58.30 57.50 60.55
+  a4 | Fisher-spread 1% 5e-7 | greedy_first | 58.87 [54.53, 63.13] | 57.80 58.60 60.20
+  a4 | Fisher-spread 1% 5e-7 | greedy_second | 58.87 [54.67, 63.07] | 58.20 59.00 59.40
+  a4 | Fisher-spread 1% 5e-7 | mean@4_second | 28.00 [25.40, 30.60] | 26.85 28.05 29.10
+  a7 | Coin-flip reward, full 5e-7 | greedy_first | 51.00 [45.60, 56.20] | 53.40 48.60
+  a7 | Coin-flip reward, full 5e-7 | greedy_second | 50.70 [46.10, 55.20] | 52.00 49.40
+  a7 | Coin-flip reward, full 5e-7 | mean@4_second | 23.43 [20.95, 25.95] | 24.20 22.65
+  CONTRAST TABLE: 'x-y' always means (arm x) minus (arm y); the interval is for that same difference. contrast | metric | difference_pts [95% interval] | per-seed differences (same seed, pts)
+  a1-a3 | full minus random 1% at the shared rate | greedy_first | +9.47 [+5.53, +13.47] | +9.80 +8.40 +10.20
+  a1-a3 | full minus random 1% at the shared rate | greedy_second | +9.80 [+6.13, +13.53] | +10.40 +9.60 +9.40
+  a1-a3 | full minus random 1% at the shared rate | mean@4_second | +32.73 [+30.07, +35.43] | +33.20 +33.55 +31.45
+  a2-a3 | Fisher 1% minus random 1% at the shared rate | greedy_first | +8.33 [+4.67, +12.00] | +7.80 +8.40 +8.80
+  a2-a3 | Fisher 1% minus random 1% at the shared rate | greedy_second | +9.67 [+6.00, +13.40] | +9.00 +10.20 +9.80
+  a2-a3 | Fisher 1% minus random 1% at the shared rate | mean@4_second | +27.97 [+25.33, +30.65] | +26.60 +29.15 +28.15
+  a1-a2 | full minus Fisher 1% at the shared rate | greedy_first | +1.13 [-1.80, +4.13] | +2.00 +0.00 +1.40
+  a1-a2 | full minus Fisher 1% at the shared rate | greedy_second | +0.13 [-2.80, +3.07] | +1.40 -0.60 -0.40
+  a1-a2 | full minus Fisher 1% at the shared rate | mean@4_second | +4.77 [+2.50, +7.03] | +6.60 +4.40 +3.30
+  a5-a3 | random 1% tuned (20x) minus random 1% shared | greedy_first | +7.33 [+3.53, +11.13] | +6.60 +8.00 +7.40
+  a5-a3 | random 1% tuned (20x) minus random 1% shared | greedy_second | +8.27 [+4.33, +12.20] | +7.20 +10.00 +7.60
+  a5-a3 | random 1% tuned (20x) minus random 1% shared | mean@4_second | +31.47 [+29.03, +33.95] | +31.05 +31.45 +31.90
+  a1-a5 | full minus random 1% tuned | greedy_first | +2.13 [-0.60, +5.00] | +3.20 +0.40 +2.80
+  a1-a5 | full minus random 1% tuned | greedy_second | +1.53 [-1.33, +4.40] | +3.20 -0.40 +1.80
+  a1-a5 | full minus random 1% tuned | mean@4_second | +1.27 [-0.88, +3.28] | +2.15 +2.10 -0.45
+  a1-a6 | full minus Fisher 1% tuned | greedy_first | +1.33 [-1.53, +4.20] | +2.80 +0.20 +1.00
+  a1-a6 | full minus Fisher 1% tuned | greedy_second | +0.73 [-2.00, +3.47] | +1.00 +1.40 -0.20
+  a1-a6 | full minus Fisher 1% tuned | mean@4_second | +0.10 [-2.77, +2.70] | +0.95 +2.00 -2.65
+  a6-a5 | Fisher 1% tuned minus random 1% tuned | greedy_first | +0.80 [-1.87, +3.40] | +0.40 +0.20 +1.80
+  a6-a5 | Fisher 1% tuned minus random 1% tuned | greedy_second | +0.80 [-2.53, +3.87] | +2.20 -1.80 +2.00
+  a6-a5 | Fisher 1% tuned minus random 1% tuned | mean@4_second | +1.17 [-0.67, +3.05] | +1.20 +0.10 +2.20
+  a2-a5 | Fisher 1% shared minus random 1% tuned | greedy_first | +1.00 [-1.67, +3.80] | +1.20 +0.40 +1.40
+  a2-a5 | Fisher 1% shared minus random 1% tuned | greedy_second | +1.40 [-1.47, +4.33] | +1.80 +0.20 +2.20
+  a2-a5 | Fisher 1% shared minus random 1% tuned | mean@4_second | -3.50 [-5.48, -1.58] | -4.45 -2.30 -3.75
+  a4-a3 | Fisher-spread 1% minus random 1% at the shared rate | greedy_first | +2.27 [-0.07, +4.80] | +1.00 +2.20 +3.60
+  a4-a3 | Fisher-spread 1% minus random 1% at the shared rate | greedy_second | +3.13 [+1.07, +5.27] | +2.80 +3.80 +2.80
+  a4-a3 | Fisher-spread 1% minus random 1% at the shared rate | mean@4_second | +1.85 [-0.17, +3.83] | +0.80 +2.10 +2.65
+  a3-base | random 1% shared minus base | greedy_first | +5.20 [+2.47, +8.00] | +5.40 +5.00 +5.20
+  a3-base | random 1% shared minus base | greedy_second | +4.33 [+1.60, +7.20] | +4.00 +3.80 +5.20
+  a3-base | random 1% shared minus base | mean@4_second | +2.70 [+0.62, +4.70] | +2.60 +2.50 +3.00
+  a7-base | coin-flip reward minus base | greedy_first | -0.40 [-5.40, +4.40] | +2.00 -2.80
+  a7-base | coin-flip reward minus base | greedy_second | -0.70 [-4.80, +3.20] | +0.60 -2.00
+  a7-base | coin-flip reward minus base | mean@4_second | -0.03 [-2.55, +2.40] | +0.75 -0.80
+  SHARE CLOSED by the 20x rate. Numerator always = (random 1% tuned minus random 1% shared) = a5-a3. Two denominators:
+    greedy_first: denominator (full minus random 1% shared) = a1-a3: 77.5% ; denominator (Fisher 1% shared minus random 1% shared) = a2-a3: 88.0% ; remaining (full minus random 1% tuned) = a1-a5: +2.13 pts
+    greedy_second: denominator (full minus random 1% shared) = a1-a3: 84.4% ; denominator (Fisher 1% shared minus random 1% shared) = a2-a3: 85.5% ; remaining (full minus random 1% tuned) = a1-a5: +1.53 pts
+    mean@4_second: denominator (full minus random 1% shared) = a1-a3: 96.1% ; denominator (Fisher 1% shared minus random 1% shared) = a2-a3: 112.5% ; remaining (full minus random 1% tuned) = a1-a5: +1.27 pts
+  W2 one-step movement at a shared rate (S1, small-step medians): C(top-Fisher 1%)/C(random 1%) = 262x in KL (16.2x in rate) ; at 0.1%: C(M5)/C(M4) = 4893x in KL (69.9x in rate)
+  W2 checks batch 0 (real reward): C(M2)/C(M1) = 239x ; equal-KL rate multiplier M1 100.0x, M2 6.46x
+  W2 checks batch 1 (real reward): C(M2)/C(M1) = 310x ; equal-KL rate multiplier M1 99.2x, M2 5.63x
+  W2 checks batch 2 (coin-flip reward): C(M2)/C(M1) = 216x ; equal-KL rate multiplier M1 100.4x, M2 6.83x
+
+==== S10. Items the locked files promised and S1 to S9 do not print (added after outside review; no new data)
+  (a) W1 run validity, W1 card v2.2: 'A run whose mean |gap_kl| is above 0.01 is invalid'; engine weights equal the BF16 cast of the trainer weights at the end (0 mismatches); for masked arms max |dw_frozen| == 0.0.
+      run | updates logged | mean |gap_kl| | max |gap_kl| | engine==trainer mismatched tensors | frozen max abs change | seconds per update (gen+train+sync) | wall hours | verdict
+      a1_s0 | 300 | 0.00012 | 0.00044 | 0 | n/a (no mask) | 21.5 | 1.87 | valid
+      a1_s1 | 300 | 0.00011 | 0.00045 | 0 | n/a (no mask) | 21.2 | 1.88 | valid
+      a1_s2 | 300 | 0.00011 | 0.00050 | 0 | n/a (no mask) | 19.8 | 1.74 | valid
+      a2_s0 | 300 | 0.00013 | 0.00086 | 0 | 0.0 | 20.0 | 1.75 | valid
+      a2_s1 | 300 | 0.00014 | 0.00056 | 0 | 0.0 | 20.4 | 1.79 | valid
+      a2_s2 | 300 | 0.00014 | 0.00064 | 0 | 0.0 | 20.0 | 1.74 | valid
+      a3_s0 | 300 | 0.00018 | 0.00065 | 0 | 0.0 | 18.4 | 1.63 | valid
+      a3_s1 | 300 | 0.00017 | 0.00054 | 0 | 0.0 | 18.8 | 1.67 | valid
+      a3_s2 | 300 | 0.00019 | 0.00054 | 0 | 0.0 | 18.4 | 1.62 | valid
+      a4_s0 | 300 | 0.00018 | 0.00073 | 0 | 0.0 | 19.1 | 1.67 | valid
+      a4_s1 | 300 | 0.00018 | 0.00092 | 0 | 0.0 | 19.3 | 1.70 | valid
+      a4_s2 | 300 | 0.00018 | 0.00078 | 0 | 0.0 | 18.5 | 1.64 | valid
+      a5_s0 | 300 | 0.00011 | 0.00042 | 0 | 0.0 | 21.9 | 1.90 | valid
+      a5_s1 | 300 | 0.00011 | 0.00055 | 0 | 0.0 | 21.7 | 1.90 | valid
+      a5_s2 | 300 | 0.00011 | 0.00053 | 0 | 0.0 | 21.1 | 1.84 | valid
+      a6_s0 | 300 | 0.00013 | 0.00054 | 0 | 0.0 | 21.5 | 1.87 | valid
+      a6_s1 | 300 | 0.00012 | 0.00047 | 0 | 0.0 | 21.3 | 1.87 | valid
+      a6_s2 | 300 | 0.00012 | 0.00053 | 0 | 0.0 | 20.3 | 1.78 | valid
+      a7_s0 | 300 | 0.00016 | 0.00077 | 0 | n/a (no mask) | 19.7 | 1.71 | valid
+      a7_s1 | 300 | 0.00021 | 0.00105 | 0 | n/a (no mask) | 18.4 | 1.61 | valid
+      sw_fisher_1e-4 | 35 | 0.00004 | 0.00017 | None | None | 70.0 | n/a | UNFINISHED (not counted as valid)
+      sw_fisher_1e-5 | 120 | 0.00011 | 0.00036 | 0 | 0.0 | 30.0 | 1.09 | valid
+      sw_fisher_1e-6 | 120 | 0.00014 | 0.00051 | 0 | 0.0 | 19.7 | 0.72 | valid
+      sw_fisher_3e-5 | 120 | 0.00014 | 0.00048 | 0 | 0.0 | 28.8 | 1.03 | valid
+      sw_fisher_3e-6 | 120 | 0.00012 | 0.00042 | 0 | 0.0 | 22.1 | 0.81 | valid
+      sw_fisher_5e-7 | 120 | 0.00015 | 0.00047 | 0 | 0.0 | 19.3 | 0.71 | valid
+      sw_full_1.5e-7 | 120 | 0.00021 | 0.00071 | 0 | n/a (no mask) | 18.8 | 0.71 | valid
+      sw_full_1e-6 | 120 | 0.00012 | 0.00033 | 0 | n/a (no mask) | 21.9 | 0.79 | valid
+      sw_full_3e-6 | 120 | 0.00010 | 0.00037 | 0 | n/a (no mask) | 23.6 | 0.86 | valid
+      sw_full_5e-7 | 120 | 0.00015 | 0.00049 | 0 | n/a (no mask) | 19.7 | 0.72 | valid
+      sw_rand_1e-4 | 120 | 0.00010 | 0.00036 | 0 | 0.0 | 23.7 | 0.86 | valid
+      sw_rand_1e-5 | 120 | 0.00015 | 0.00052 | 0 | 0.0 | 20.9 | 0.76 | valid
+      sw_rand_3e-5 | 120 | 0.00011 | 0.00041 | 0 | 0.0 | 21.4 | 0.78 | valid
+      sw_rand_3e-6 | 120 | 0.00016 | 0.00067 | 0 | 0.0 | 19.3 | 0.71 | valid
+      completed runs (with result.json): 33, of which main runs (names a*) 20 ; completed runs failing any rule: 0 [] ; largest mean |gap_kl| of a main run 0.00021 against the limit 0.01 ; wall hours of the main runs summed 35.2 (the card's price basis is $2.19 per hour, so 77 dollars)
+      UNFINISHED, not in the count above: sw_fisher_1e-4: stopped after 35 updates with no result.json, so the engine and frozen-weight checks never ran; mean |gap_kl| 0.00004 over those updates (within the 0.01 limit); in its last update reward 0, token entropy 0.032, 32 of 32 responses at the token cap
+      Gate 1, headroom (card: 'the best LR_full sweep run must be 8 pp or more above A0 on dev'): base A0 218/500 ; LR_full sweep runs sw_full_1.5e-7 239 sw_full_1e-6 302 sw_full_3e-6 282 sw_full_5e-7 298 ; best by dev sw_full_1e-6, 302/500 = +16.8 pts against A0 ; the run at the rate the reject rule kept, sw_full_5e-7, 298/500 = +16.0 pts -> PASSED on either reading
+      Gate 2, null reward (card: 'if A7 gains more than 5 pp on dev, halt'): A7 seed 0 232/500 = +2.8 pts against A0 -> PASSED (no halt)
+  (b) W1 card v2.2, 'Intervals: Wilson 95% for rates'. S8's arm table gives bootstrap intervals instead. Wilson, greedy pass@1, counts pooled over an arm's seeds (this treats every problem-seed pair as independent, so it is narrower than S8's):
+      first scoring | a1 | 991/1500 = 66.07% | Wilson 95% 63.63 to 68.42
+      first scoring | a2 | 974/1500 = 64.93% | Wilson 95% 62.48 to 67.31
+      first scoring | a3 | 849/1500 = 56.60% | Wilson 95% 54.08 to 59.09
+      first scoring | a4 | 883/1500 = 58.87% | Wilson 95% 56.36 to 61.33
+      first scoring | a5 | 959/1500 = 63.93% | Wilson 95% 61.47 to 66.32
+      first scoring | a6 | 971/1500 = 64.73% | Wilson 95% 62.28 to 67.11
+      first scoring | a7 | 510/1000 = 51.00% | Wilson 95% 47.90 to 54.09
+      first scoring | base | 257/500 = 51.40% | Wilson 95% 47.03 to 55.75
+      second scoring | a1 | 983/1500 = 65.53% | Wilson 95% 63.09 to 67.90
+      second scoring | a2 | 981/1500 = 65.40% | Wilson 95% 62.96 to 67.77
+      second scoring | a3 | 836/1500 = 55.73% | Wilson 95% 53.21 to 58.23
+      second scoring | a4 | 883/1500 = 58.87% | Wilson 95% 56.36 to 61.33
+      second scoring | a5 | 960/1500 = 64.00% | Wilson 95% 61.54 to 66.39
+      second scoring | a6 | 972/1500 = 64.80% | Wilson 95% 62.35 to 67.18
+      second scoring | a7 | 507/1000 = 50.70% | Wilson 95% 47.60 to 53.79
+      second scoring | base | 257/500 = 51.40% | Wilson 95% 47.03 to 55.75
+  (c) POST HOC sensitivity, not the card's method: a t interval on the per-seed differences alone (seeds as the only replicates; t = 4.303 for 3 seeds, 12.706 for 2). The two intervals answer different questions. S8's bootstrap is mostly the spread from which 500 problems were drawn, and its seed part, 3 seeds resampled with replacement, understates seed-to-seed spread. This one is seed spread alone with 2 degrees of freedom (1 for a7) and ignores the problem draw. Where this one is the wider of the two, S8's interval is too narrow for that contrast.
+      a2-a3 | greedy_first | per-seed differences +7.80 +8.40 +8.80 | mean +8.33 | seed-level t interval +7.08 to +9.58
+      a2-a3 | greedy_second | per-seed differences +9.00 +10.20 +9.80 | mean +9.67 | seed-level t interval +8.15 to +11.18
+      a2-a3 | mean@4_second | per-seed differences +26.60 +29.15 +28.15 | mean +27.97 | seed-level t interval +24.77 to +31.16
+      a5-a3 | greedy_first | per-seed differences +6.60 +8.00 +7.40 | mean +7.33 | seed-level t interval +5.59 to +9.08
+      a5-a3 | greedy_second | per-seed differences +7.20 +10.00 +7.60 | mean +8.27 | seed-level t interval +4.50 to +12.03
+      a5-a3 | mean@4_second | per-seed differences +31.05 +31.45 +31.90 | mean +31.47 | seed-level t interval +30.41 to +32.52
+      a1-a3 | greedy_first | per-seed differences +9.80 +8.40 +10.20 | mean +9.47 | seed-level t interval +7.12 to +11.81
+      a1-a3 | greedy_second | per-seed differences +10.40 +9.60 +9.40 | mean +9.80 | seed-level t interval +8.49 to +11.11
+      a1-a3 | mean@4_second | per-seed differences +33.20 +33.55 +31.45 | mean +32.73 | seed-level t interval +29.94 to +35.53
+      a1-a5 | greedy_first | per-seed differences +3.20 +0.40 +2.80 | mean +2.13 | seed-level t interval -1.63 to +5.90
+      a1-a5 | greedy_second | per-seed differences +3.20 -0.40 +1.80 | mean +1.53 | seed-level t interval -2.97 to +6.04
+      a1-a5 | mean@4_second | per-seed differences +2.15 +2.10 -0.45 | mean +1.27 | seed-level t interval -2.43 to +4.96
+      a6-a5 | greedy_first | per-seed differences +0.40 +0.20 +1.80 | mean +0.80 | seed-level t interval -1.37 to +2.97
+      a6-a5 | greedy_second | per-seed differences +2.20 -1.80 +2.00 | mean +0.80 | seed-level t interval -4.80 to +6.40
+      a6-a5 | mean@4_second | per-seed differences +1.20 +0.10 +2.20 | mean +1.17 | seed-level t interval -1.44 to +3.78
+      a4-a3 | greedy_first | per-seed differences +1.00 +2.20 +3.60 | mean +2.27 | seed-level t interval -0.97 to +5.50
+      a4-a3 | greedy_second | per-seed differences +2.80 +3.80 +2.80 | mean +3.13 | seed-level t interval +1.70 to +4.57
+      a4-a3 | mean@4_second | per-seed differences +0.80 +2.10 +2.65 | mean +1.85 | seed-level t interval -0.51 to +4.21
+      a1-a2 | greedy_first | per-seed differences +2.00 +0.00 +1.40 | mean +1.13 | seed-level t interval -1.42 to +3.68
+      a1-a2 | greedy_second | per-seed differences +1.40 -0.60 -0.40 | mean +0.13 | seed-level t interval -2.60 to +2.87
+      a1-a2 | mean@4_second | per-seed differences +6.60 +4.40 +3.30 | mean +4.77 | seed-level t interval +0.59 to +8.94
+      a2-a5 | greedy_first | per-seed differences +1.20 +0.40 +1.40 | mean +1.00 | seed-level t interval -0.31 to +2.31
+      a2-a5 | greedy_second | per-seed differences +1.80 +0.20 +2.20 | mean +1.40 | seed-level t interval -1.23 to +4.03
+      a2-a5 | mean@4_second | per-seed differences -4.45 -2.30 -3.75 | mean -3.50 | seed-level t interval -6.22 to -0.78
+      a7-base | greedy_first | per-seed differences +2.00 -2.80 | mean -0.40 | seed-level t interval -30.89 to +30.09
+      a7-base | greedy_second | per-seed differences +0.60 -2.00 | mean -0.70 | seed-level t interval -17.22 to +15.82
+      a7-base | mean@4_second | per-seed differences +0.75 -0.80 | mean -0.03 | seed-level t interval -9.87 to +9.82
+  (d) W1 card secondary outcome 'How the Fisher mask is spread across matrix types' (fisher_report.json; share of the mask, and the mask's density inside that type):
+      up_proj | 3150691 weights | 18.31% of the mask | 0.894% of that type's weights
+      o_proj | 2772197 weights | 16.11% of the mask | 2.361% of that type's weights
+      down_proj | 2620707 weights | 15.23% of the mask | 0.744% of that type's weights
+      v_proj | 2139427 weights | 12.43% of the mask | 3.643% of that type's weights
+      model.embed_tokens | 1962775 weights | 11.41% of the mask | 0.631% of that type's weights
+      gate_proj | 1804180 weights | 10.49% of the mask | 0.512% of that type's weights
+      q_proj | 1666495 weights | 9.69% of the mask | 1.419% of that type's weights
+      k_proj | 1040689 weights | 6.05% of the mask | 1.772% of that type's weights
+      post_attention_layernorm | 28057 weights | 0.16% of the mask | 48.928% of that type's weights
+      input_layernorm | 16218 weights | 0.09% of the mask | 28.282% of that type's weights
+      q_norm | 1924 weights | 0.01% of the mask | 53.683% of that type's weights
+      k_norm | 1546 weights | 0.01% of the mask | 43.136% of that type's weights
+      model.norm | 843 weights | 0.00% of the mask | 41.162% of that type's weights
+      sum over types 17205749 weights = k actual 17205749: equal
+      'Share of runs that collapse' is named by the card with no definition, so no share is computed. The last-update reward and entropy of every run are in its log.jsonl; every main run finished its 300 updates and passed the checks in (a).
+  (e) W2 proposal v0.3, section 5 and Stage B: 'all predictors P1 to P7'. Each scored as H1 is scored on FP32 one-step KL: median |log2(observed/predicted)|, as a factor. P1, P2, P6, P7 and P9 have no absolute scale, so only their fitted-constant column means anything; P3 and P4 are absolute predictions.
+      'fitted' = one constant per predictor, the median observed/predicted ratio; 'best fit' = the constant that minimises the median error (minfac). 'pod' = the same fitted figure in gate_summary.json, written on the rented machine at the time (no source code for that file is in data/).
+      all 108 main branches | P1 density, lr^2 * p (pre-registered) | no constant 1.553e+10x | fitted 15.59x | best fit 11.73x | worst after fit 235x | pod fitted 15.59x
+      all 108 main branches | P2 density squared, lr^2 * p^2 (pre-registered) | no constant 4.421e+11x | fitted 2.46x | best fit 1.81x | worst after fit 8254x | pod fitted 2.46x
+      all 108 main branches | P3 Fisher mass, 0.5 * lr^2 * sum F (pre-registered, H1) | no constant 257.3x | fitted 2.08x | best fit 1.99x | worst after fit 104x | pod fitted 2.08x
+      all 108 main branches | P4 Adam-weighted diagonal Fisher (pre-registered) | no constant 265.6x | fitted 2.13x | best fit 2.02x | worst after fit 103x | pod fitted 2.13x
+      all 108 main branches | P6 share of weights whose BF16 value changes (pre-registered) | no constant 76.06x | fitted 30.92x | best fit 20.61x | worst after fit 3456x | pod fitted 30.92x
+      all 108 main branches | P7 update norm squared (pre-registered baseline) | no constant 12.69x | fitted 15.43x | best fit 11.41x | worst after fit 165x | pod fitted 15.43x
+      all 108 main branches | P9 (sum sqrt F)^2 * lr^2 (POST HOC) | no constant 1.24e+04x | fitted 1.56x | best fit 1.35x | worst after fit 11x | pod fitted 1.56x
+      57 small-step branches | P1 density, lr^2 * p (pre-registered) | no constant 4.78e+09x | fitted 21.02x | best fit 4.79x | worst after fit 299x | pod fitted 21.02x
+      57 small-step branches | P2 density squared, lr^2 * p^2 (pre-registered) | no constant 2.491e+11x | fitted 1.40x | best fit 1.18x | worst after fit 5742x | pod fitted 1.40x
+      57 small-step branches | P3 Fisher mass, 0.5 * lr^2 * sum F (pre-registered, H1) | no constant 183x | fitted 1.51x | best fit 1.48x | worst after fit 137x | pod fitted 1.51x
+      57 small-step branches | P4 Adam-weighted diagonal Fisher (pre-registered) | no constant 186.3x | fitted 1.51x | best fit 1.49x | worst after fit 128x | pod fitted 1.51x
+      57 small-step branches | P6 share of weights whose BF16 value changes (pre-registered) | no constant 74.83x | fitted 8.66x | best fit 4.08x | worst after fit 718x | pod fitted 8.66x
+      57 small-step branches | P7 update norm squared (pre-registered baseline) | no constant 5.156x | fitted 19.22x | best fit 4.55x | worst after fit 233x | pod fitted 19.22x
+      57 small-step branches | P9 (sum sqrt F)^2 * lr^2 (POST HOC) | no constant 1.335e+04x | fitted 1.12x | best fit 1.11x | worst after fit 3x | pod fitted 1.12x
+      P5 calibration (one measured step of the same mask and batch, scaled by rate squared; as locked in Addendum 1 item 6: the lowest-rate branch) | all main branches | n=90 | median error 2.52x | worst 10.92x
+      P5 calibration (one measured step of the same mask and batch, scaled by rate squared; as locked in Addendum 1 item 6: the lowest-rate branch) | small-step targets only | n=54 | median error 2.48x | worst 6.83x
+      P5 calibration (one measured step of the same mask and batch, scaled by rate squared; POST HOC variant: the second-lowest rate) | all main branches | n=72 | median error 1.06x | worst 9.90x
+      P5 calibration (one measured step of the same mask and batch, scaled by rate squared; POST HOC variant: the second-lowest rate) | small-step targets only | n=39 | median error 1.04x | worst 1.16x
+      Why the locked P5 misses: Addendum 2 added two lower rate levels after Addendum 1 item 6 had fixed 'the lowest-rate branch' as the calibration step, so the calibration step became the K_target 1e-10 branch. Per mask, calibration branch at rate index 0 against rate index 1 (median over batches; 'FP32 moved' = share of the mask's weights whose FP32 value changed at all in that step):
+      M0 | index 0: rate 3.14e-09, FP32 moved 74.6%, calibration KL 2.46e-06, P5 median error 1.38x | index 1: rate 3.14e-08, FP32 moved 84.2%, calibration KL 0.000221, P5 median error 1.58x
+      M1 | index 0: rate 2.78e-08, FP32 moved 84.1%, calibration KL 4.48e-08, P5 median error 2.54x | index 1: rate 2.78e-07, FP32 moved 86.9%, calibration KL 1.83e-06, P5 median error 1.05x
+      M2 | index 0: rate 3.37e-09, FP32 moved 95.4%, calibration KL 1.09e-07, P5 median error 1.62x | index 1: rate 3.37e-08, FP32 moved 99.6%, calibration KL 6.88e-06, P5 median error 1.05x
+      M3 | index 0: rate 2.41e-08, FP32 moved 88.8%, calibration KL 5.36e-08, P5 median error 2.03x | index 1: rate 2.41e-07, FP32 moved 90.9%, calibration KL 2.77e-06, P5 median error 1.04x
+      M4 | index 0: rate 1.39e-07, FP32 moved 86.0%, calibration KL 2.41e-08, P5 median error 5.53x | index 1: rate 1.39e-06, FP32 moved 89.3%, calibration KL 4.84e-07, P5 median error 1.12x
+      M5 | index 0: rate 3.5e-09, FP32 moved 96.1%, calibration KL 4.02e-08, P5 median error 2.94x | index 1: rate 3.5e-08, FP32 moved 99.7%, calibration KL 1.42e-06, P5 median error 1.05x
+      pod figures for P5 in gate_summary.json: from rate index 0, n=54, 2.48x ; from rate index 1, n=42, 1.05x. Its branch subset is not recorded, so the n differs from the lines above.
+  (f) Stress mask M6, bottom-Fisher 1% (proposal: 'Stress test only (not a claim)'): 18 branches, 17205750 weights, rates 1e-05 to 0.785. Largest |FP32 KL| 2.14e-11 and largest |BF16 KL| 1.21e-11 nats per response: no measurable movement at any rate, on the 64 evaluation responses of each branch.
+  (g) Reward alignment, Addendum 1 item 7: dot(reference reward gradient, update) / sqrt(2 K_fp32), reference gradient from 16 other prompts. Median over a mask's branches in each gradient batch; 'own' uses the step's own gradient for scale.
+      M0 | reference, by batch: +1.32e-06 -1.34e-05 +1.18e-05 | own gradient, by batch: +0.000873 +0.000892 +0.000704 | reference/own: +0.002 -0.015 +0.017
+      M1 | reference, by batch: +3.16e-07 -1.35e-05 +1.16e-05 | own gradient, by batch: +0.000788 +0.000879 +0.000664 | reference/own: +0.000 -0.015 +0.017
+      M2 | reference, by batch: -2.47e-06 -1.42e-05 +9.44e-06 | own gradient, by batch: +0.00056 +0.000595 +0.000446 | reference/own: -0.004 -0.024 +0.021
+      M3 | reference, by batch: +1.74e-06 -1.33e-05 +9.7e-06 | own gradient, by batch: +0.000808 +0.000915 +0.000661 | reference/own: +0.002 -0.015 +0.015
+      M4 | reference, by batch: +1.38e-06 -1.23e-05 +1.2e-05 | own gradient, by batch: +0.000789 +0.000844 +0.00066 | reference/own: +0.002 -0.015 +0.018
+      M5 | reference, by batch: -5.18e-06 -1.26e-05 +6.55e-06 | own gradient, by batch: +0.00051 +0.000525 +0.000379 | reference/own: -0.010 -0.024 +0.017
+      The reference alignment changes sign between batches for every mask and is about 1/50 or less of the own-gradient value, so Stage B shows no stable alignment of one step with a held-out reward gradient.
+  (h) Stage A, two Fisher halves of 800 prompts: log-Fisher correlation between halves 0.9760 ; trace half A 1.972e+07, half B 2.028e+07 ; top-Fisher masks chosen on half A that are also top on half B: M2 88.4% ; M5 88.8%
+      W2's own top-Fisher 1% mask M2 (Stage A, half A) by matrix type, which the tensor-matched random mask M3 copies tensor by tensor: up_proj 18.09% of the mask, 0.88% of the type ; o_proj 16.14% of the mask, 2.36% of the type ; down_proj 14.42% of the mask, 0.70% of the type ; model.embed_tokens 12.40% of the mask, 0.69% of the type ; v_proj 12.26% of the mask, 3.59% of the type ; gate_proj 10.29% of the mask, 0.50% of the type ; q_proj 9.95% of the mask, 1.46% of the type ; k_proj 6.18% of the mask, 1.81% of the type ; post_attention_layernorm 0.16% of the mask, 49.15% of the type ; input_layernorm 0.09% of the mask, 28.23% of the type ; q_norm 0.01% of the mask, 55.08% of the type ; k_norm 0.01% of the mask, 44.39% of the type ; model.norm 0.01% of the mask, 46.68% of the type
+  (i) Stage B ratios PAIRED inside each gradient batch (S1's DEF B table divides a median over all batches by another median over all batches, which need not come from the same batch). C = 2 * K_fp32 / rate^2 as in S1, small-step branches:
+      M1 | C(M)/C(full) by batch 9.953e-05 9.967e-05 0.0001017 | median 9.967e-05 | equal-KL rate multiplier by batch 100.23 100.17 99.14 | median 100.17x (S1 pooled: see its table)
+      M2 | C(M)/C(full) by batch 0.02605 0.03157 0.03296 | median 0.03157 | equal-KL rate multiplier by batch 6.20 5.63 5.51 | median 5.63x (S1 pooled: see its table)
+      M3 | C(M)/C(full) by batch 0.0002016 0.000218 0.0002331 | median 0.000218 | equal-KL rate multiplier by batch 70.42 67.72 65.50 | median 67.72x (S1 pooled: see its table)
+      M4 | C(M)/C(full) by batch 9.867e-07 1.02e-06 1.015e-06 | median 1.015e-06 | equal-KL rate multiplier by batch 1006.73 989.96 992.46 | median 992.46x (S1 pooled: see its table)
+      M5 | C(M)/C(full) by batch 0.004417 0.005936 0.006265 | median 0.005936 | equal-KL rate multiplier by batch 15.05 12.98 12.63 | median 12.98x (S1 pooled: see its table)
+      C(M2)/C(M1) by batch 261.7 316.7 324 | median 316.7 | range 261.7 to 324
+      C(M5)/C(M4) by batch 4477 5818 6171 | median 5818 | range 4477 to 6171
+      C(M3)/C(M1) by batch 2.026 2.188 2.291 | median 2.188 | range 2.026 to 2.291
+  (j) Addendum 3, check 1, with the statistic as locked: '|log2(C ratio observed / predicted)| <= 1.17, median over batches and rates', and 'P2 (density squared) and P3 (Fisher mass) are scored the same way'. Real batches only; each branch's C is divided by the median C of full training in the same batch. S2 above compares the median observed multiplier instead.
+      M1 (fitted-on, 6 branches) | P9 median |log2| 0.011 (rate factor 1.004) pass | P2 median |log2| 0.013 (rate factor 1.005) pass | P3 median |log2| 6.973 (rate factor 11.210) FAIL
+      M2 (fitted-on, 6 branches) | P9 median |log2| 1.026 (rate factor 1.427) pass | P2 median |log2| 8.103 (rate factor 16.583) FAIL | P3 median |log2| 4.978 (rate factor 5.614) FAIL
+      N1 (new, 6 branches) | P9 median |log2| 0.993 (rate factor 1.411) pass | P2 median |log2| 10.079 (rate factor 32.885) FAIL | P3 median |log2| 6.426 (rate factor 9.273) FAIL
+      N2 (new, 6 branches) | P9 median |log2| 0.023 (rate factor 1.008) pass | P2 median |log2| 0.022 (rate factor 1.008) pass | P3 median |log2| 5.176 (rate factor 6.013) FAIL
+      N3 (new, 6 branches) | P9 median |log2| 1.307 (rate factor 1.573) FAIL | P2 median |log2| 5.513 (rate factor 6.756) FAIL | P3 median |log2| 1.933 (rate factor 1.954) FAIL
+      N4 (new, 6 branches) | P9 median |log2| 0.926 (rate factor 1.378) pass | P2 median |log2| 7.302 (rate factor 12.563) FAIL | P3 median |log2| 5.758 (rate factor 7.356) FAIL
+      new masks passing, of 4: P9 3, P2 1, P3 0. The rule needs 3.
+  (k) Addendum 3, check 3, reading rule: the floor is 'confirmed in the engine' if, for 100 changed weights, the engine's RMS change is at least 10 times the FP32-arithmetic RMS change. The row nearest 100 changed 84 weights: engine RMS 0.01812, FP32 arithmetic RMS 1.162e-05, ratio 1559 -> CONFIRMED
+  (m) W2 proposal, Stage A, 'Implementation audit: mask applied to gradient and to the Adam state; weight sync to the rollout engine; KL code tested on a case with a known answer' (the record the run itself wrote, stageB_meta.json): KL self-test got 50.28047878 against the known 50.28048036 (relative difference 3.1e-08; a model against itself gives 0.0) ; base against base in FP32 gives KL 0.0 ; closed-form masked Adam step against torch AdamW on 31 tensors: largest difference inside the mask 7.45e-04 of one rate step, largest move outside the mask 0.0 ; 10-update runs, largest move of a frozen weight 0.0 over 4 runs ; engine equals trainer after the runs: True
+  (l) The six forecasts of W1 card v2.2, scored on the primary metric (greedy pass@1, first scoring; point estimates from S8, no interval used):
+      P1 'D_rep (a2-a3) is 10 pp or more': +8.33 pts -> did not hold
+      P2 'D_alloc (a4-a3) is under 5 pp': +2.27 pts -> held
+      P3 'D_lr (a5-a3) is 10 pp or more': +7.33 pts -> did not hold
+      P4 'D_net (a6-a5) is under 5 pp': +0.80 pts -> held
+      P5 'A7 ends within 3 pp of A0 on the sealed test': -0.40 pts -> held
+      P6 'LR_fisher is higher than LR_full (A6 does not collapse into A2)': 1e-06 against 5e-07 -> held
+      Conditional arm A4t (card: runs only if D_alloc on dev is 5 pp or more): D_alloc on dev = a4 47.07% minus a3 44.47% = +2.60 pts -> condition not met, A4t and D_coord did not run
+
+==== S11. Named values. Every result number in README.md, METHODS.md and claim_ledger.md is filled in from this list by name (scripts/check_prose.py); each value is computed in the section above that prints it. Full precision; the text states its own rounding.
+  w1.a4t.dalloc_dev = 2.6
+  w1.arm.a1.g1.hi = 70
+  w1.arm.a1.g1.lo = 62
+  w1.arm.a1.g1.mean = 66.06666667
+  w1.arm.a1.g1.seeds = 3
+  w1.arm.a1.g2.hi = 69.46666667
+  w1.arm.a1.g2.lo = 61.6
+  w1.arm.a1.g2.mean = 65.53333333
+  w1.arm.a1.g2.seeds = 3
+  w1.arm.a1.m4.hi = 62.3
+  w1.arm.a1.m4.lo = 55.43333333
+  w1.arm.a1.m4.mean = 58.88333333
+  w1.arm.a1.m4.seeds = 3
+  w1.arm.a2.g1.hi = 68.93333333
+  w1.arm.a2.g1.lo = 61
+  w1.arm.a2.g1.mean = 64.93333333
+  w1.arm.a2.g1.seeds = 3
+  w1.arm.a2.g2.hi = 69.4
+  w1.arm.a2.g2.lo = 61.4
+  w1.arm.a2.g2.mean = 65.4
+  w1.arm.a2.g2.seeds = 3
+  w1.arm.a2.m4.hi = 57.6
+  w1.arm.a2.m4.lo = 50.58333333
+  w1.arm.a2.m4.mean = 54.11666667
+  w1.arm.a2.m4.seeds = 3
+  w1.arm.a3.g1.hi = 60.8
+  w1.arm.a3.g1.lo = 52.33333333
+  w1.arm.a3.g1.mean = 56.6
+  w1.arm.a3.g1.seeds = 3
+  w1.arm.a3.g2.hi = 60
+  w1.arm.a3.g2.lo = 51.46666667
+  w1.arm.a3.g2.mean = 55.73333333
+  w1.arm.a3.g2.seeds = 3
+  w1.arm.a3.m4.hi = 28.48333333
+  w1.arm.a3.m4.lo = 23.9
+  w1.arm.a3.m4.mean = 26.15
+  w1.arm.a3.m4.seeds = 3
+  w1.arm.a4.g1.hi = 63.13333333
+  w1.arm.a4.g1.lo = 54.53333333
+  w1.arm.a4.g1.mean = 58.86666667
+  w1.arm.a4.g1.seeds = 3
+  w1.arm.a4.g2.hi = 63.06666667
+  w1.arm.a4.g2.lo = 54.66666667
+  w1.arm.a4.g2.mean = 58.86666667
+  w1.arm.a4.g2.seeds = 3
+  w1.arm.a4.m4.hi = 30.6
+  w1.arm.a4.m4.lo = 25.4
+  w1.arm.a4.m4.mean = 28
+  w1.arm.a4.m4.seeds = 3
+  w1.arm.a5.g1.hi = 67.93333333
+  w1.arm.a5.g1.lo = 60
+  w1.arm.a5.g1.mean = 63.93333333
+  w1.arm.a5.g1.seeds = 3
+  w1.arm.a5.g2.hi = 68.2
+  w1.arm.a5.g2.lo = 59.86666667
+  w1.arm.a5.g2.mean = 64
+  w1.arm.a5.g2.seeds = 3
+  w1.arm.a5.m4.hi = 61.08333333
+  w1.arm.a5.m4.lo = 54.2
+  w1.arm.a5.m4.mean = 57.61666667
+  w1.arm.a5.m4.seeds = 3
+  w1.arm.a6.g1.hi = 68.8
+  w1.arm.a6.g1.lo = 60.66666667
+  w1.arm.a6.g1.mean = 64.73333333
+  w1.arm.a6.g1.seeds = 3
+  w1.arm.a6.g2.hi = 68.93333333
+  w1.arm.a6.g2.lo = 60.66666667
+  w1.arm.a6.g2.mean = 64.8
+  w1.arm.a6.g2.seeds = 3
+  w1.arm.a6.m4.hi = 62.45
+  w1.arm.a6.m4.lo = 55.15
+  w1.arm.a6.m4.mean = 58.78333333
+  w1.arm.a6.m4.seeds = 3
+  w1.arm.a7.g1.hi = 56.2
+  w1.arm.a7.g1.lo = 45.6
+  w1.arm.a7.g1.mean = 51
+  w1.arm.a7.g1.seeds = 2
+  w1.arm.a7.g2.hi = 55.2
+  w1.arm.a7.g2.lo = 46.1
+  w1.arm.a7.g2.mean = 50.7
+  w1.arm.a7.g2.seeds = 2
+  w1.arm.a7.m4.hi = 25.95
+  w1.arm.a7.m4.lo = 20.95
+  w1.arm.a7.m4.mean = 23.425
+  w1.arm.a7.m4.seeds = 2
+  w1.arm.base.g1.hi = 55.8
+  w1.arm.base.g1.lo = 47
+  w1.arm.base.g1.mean = 51.4
+  w1.arm.base.g1.seeds = 1
+  w1.arm.base.g2.hi = 55.8
+  w1.arm.base.g2.lo = 47
+  w1.arm.base.g2.mean = 51.4
+  w1.arm.base.g2.seeds = 1
+  w1.arm.base.m4.hi = 25.8
+  w1.arm.base.m4.lo = 21.15
+  w1.arm.base.m4.mean = 23.45
+  w1.arm.base.m4.seeds = 1
+  w1.base.g1_correct = 257
+  w1.base.m4 = 23.45
+  w1.c.a1-a2.g1.d = 1.133333333
+  w1.c.a1-a2.g1.hi = 4.133333333
+  w1.c.a1-a2.g1.lo = -1.8
+  w1.c.a1-a2.g1.t_hi = 3.682854425
+  w1.c.a1-a2.g1.t_lo = -1.416187758
+  w1.c.a1-a2.g2.d = 0.1333333333
+  w1.c.a1-a2.g2.hi = 3.066666667
+  w1.c.a1-a2.g2.lo = -2.8
+  w1.c.a1-a2.g2.t_hi = 2.869646245
+  w1.c.a1-a2.g2.t_lo = -2.602979578
+  w1.c.a1-a2.m4.d = 4.766666667
+  w1.c.a1-a2.m4.hi = 7.033333333
+  w1.c.a1-a2.m4.lo = 2.5
+  w1.c.a1-a2.m4.t_hi = 8.940708266
+  w1.c.a1-a2.m4.t_lo = 0.5926250675
+  w1.c.a1-a3.g1.d = 9.466666667
+  w1.c.a1-a3.g1.hi = 13.46666667
+  w1.c.a1-a3.g1.lo = 5.533333333
+  w1.c.a1-a3.g1.t_hi = 11.81458218
+  w1.c.a1-a3.g1.t_lo = 7.118751156
+  w1.c.a1-a3.g2.d = 9.8
+  w1.c.a1-a3.g2.hi = 13.53333333
+  w1.c.a1-a3.g2.lo = 6.133333333
+  w1.c.a1-a3.g2.t_hi = 11.1144822
+  w1.c.a1-a3.g2.t_lo = 8.485517796
+  w1.c.a1-a3.m4.d = 32.73333333
+  w1.c.a1-a3.m4.hi = 35.43333333
+  w1.c.a1-a3.m4.lo = 30.06666667
+  w1.c.a1-a3.m4.t_hi = 35.52821844
+  w1.c.a1-a3.m4.t_lo = 29.93844823
+  w1.c.a1-a5.g1.d = 2.133333333
+  w1.c.a1-a5.g1.hi = 5
+  w1.c.a1-a5.g1.lo = -0.6
+  w1.c.a1-a5.g1.t_hi = 5.895251005
+  w1.c.a1-a5.g1.t_lo = -1.628584339
+  w1.c.a1-a5.g2.d = 1.533333333
+  w1.c.a1-a5.g2.hi = 4.4
+  w1.c.a1-a5.g2.lo = -1.333333333
+  w1.c.a1-a5.g2.t_hi = 6.041433323
+  w1.c.a1-a5.g2.t_lo = -2.974766656
+  w1.c.a1-a5.m4.d = 1.266666667
+  w1.c.a1-a5.m4.hi = 3.283333333
+  w1.c.a1-a5.m4.lo = -0.8833333333
+  w1.c.a1-a5.m4.t_hi = 4.960299288
+  w1.c.a1-a5.m4.t_lo = -2.426965955
+  w1.c.a1-a6.g1.d = 1.333333333
+  w1.c.a1-a6.g1.hi = 4.2
+  w1.c.a1-a6.g1.lo = -1.533333333
+  w1.c.a1-a6.g2.d = 0.7333333333
+  w1.c.a1-a6.g2.hi = 3.466666667
+  w1.c.a1-a6.g2.lo = -2
+  w1.c.a1-a6.m4.d = 0.1
+  w1.c.a1-a6.m4.hi = 2.7
+  w1.c.a1-a6.m4.lo = -2.766666667
+  w1.c.a2-a3.g1.d = 8.333333333
+  w1.c.a2-a3.g1.hi = 12
+  w1.c.a2-a3.g1.lo = 4.666666667
+  w1.c.a2-a3.g1.t_hi = 9.583655308
+  w1.c.a2-a3.g1.t_lo = 7.083011359
+  w1.c.a2-a3.g2.d = 9.666666667
+  w1.c.a2-a3.g2.hi = 13.4
+  w1.c.a2-a3.g2.lo = 6
+  w1.c.a2-a3.g2.t_hi = 11.18449998
+  w1.c.a2-a3.g2.t_lo = 8.148833358
+  w1.c.a2-a3.m4.d = 27.96666667
+  w1.c.a2-a3.m4.hi = 30.65
+  w1.c.a2-a3.m4.lo = 25.33333333
+  w1.c.a2-a3.m4.t_hi = 31.15840522
+  w1.c.a2-a3.m4.t_lo = 24.77492811
+  w1.c.a2-a5.g1.d = 1
+  w1.c.a2-a5.g1.hi = 3.8
+  w1.c.a2-a5.g1.lo = -1.666666667
+  w1.c.a2-a5.g1.t_hi = 2.314482204
+  w1.c.a2-a5.g1.t_lo = -0.3144822041
+  w1.c.a2-a5.g2.d = 1.4
+  w1.c.a2-a5.g2.hi = 4.333333333
+  w1.c.a2-a5.g2.lo = -1.466666667
+  w1.c.a2-a5.g2.t_hi = 4.028964408
+  w1.c.a2-a5.g2.t_lo = -1.228964408
+  w1.c.a2-a5.m4.d = -3.5
+  w1.c.a2-a5.m4.hi = -1.583333333
+  w1.c.a2-a5.m4.lo = -5.483333333
+  w1.c.a2-a5.m4.t_hi = -0.775930161
+  w1.c.a2-a5.m4.t_lo = -6.224069839
+  w1.c.a3-base.g1.d = 5.2
+  w1.c.a3-base.g1.hi = 8
+  w1.c.a3-base.g1.lo = 2.466666667
+  w1.c.a3-base.g2.d = 4.333333333
+  w1.c.a3-base.g2.hi = 7.2
+  w1.c.a3-base.g2.lo = 1.6
+  w1.c.a3-base.m4.d = 2.7
+  w1.c.a3-base.m4.hi = 4.7
+  w1.c.a3-base.m4.lo = 0.6166666667
+  w1.c.a4-a3.g1.d = 2.266666667
+  w1.c.a4-a3.g1.hi = 4.8
+  w1.c.a4-a3.g1.lo = -0.06666666667
+  w1.c.a4-a3.g1.t_hi = 5.499229118
+  w1.c.a4-a3.g1.t_lo = -0.9658957847
+  w1.c.a4-a3.g2.d = 3.133333333
+  w1.c.a4-a3.g2.hi = 5.266666667
+  w1.c.a4-a3.g2.lo = 1.066666667
+  w1.c.a4-a3.g2.t_hi = 4.567551
+  w1.c.a4-a3.g2.t_lo = 1.699115667
+  w1.c.a4-a3.m4.d = 1.85
+  w1.c.a4-a3.m4.hi = 3.833333333
+  w1.c.a4-a3.m4.lo = -0.1666666667
+  w1.c.a4-a3.m4.t_hi = 4.209930974
+  w1.c.a4-a3.m4.t_lo = -0.5099309744
+  w1.c.a5-a3.g1.d = 7.333333333
+  w1.c.a5-a3.g1.hi = 11.13333333
+  w1.c.a5-a3.g1.lo = 3.533333333
+  w1.c.a5-a3.g1.t_hi = 9.07813443
+  w1.c.a5-a3.g1.t_lo = 5.588532237
+  w1.c.a5-a3.g2.d = 8.266666667
+  w1.c.a5-a3.g2.hi = 12.2
+  w1.c.a5-a3.g2.lo = 4.333333333
+  w1.c.a5-a3.g2.t_hi = 12.02858434
+  w1.c.a5-a3.g2.t_lo = 4.504748995
+  w1.c.a5-a3.m4.d = 31.46666667
+  w1.c.a5-a3.m4.hi = 33.95
+  w1.c.a5-a3.m4.lo = 29.03333333
+  w1.c.a5-a3.m4.t_hi = 32.52303394
+  w1.c.a5-a3.m4.t_lo = 30.41029939
+  w1.c.a6-a5.g1.d = 0.8
+  w1.c.a6-a5.g1.hi = 3.4
+  w1.c.a6-a5.g1.lo = -1.866666667
+  w1.c.a6-a5.g1.t_hi = 2.965621185
+  w1.c.a6-a5.g1.t_lo = -1.365621185
+  w1.c.a6-a5.g2.d = 0.8
+  w1.c.a6-a5.g2.hi = 3.866666667
+  w1.c.a6-a5.g2.lo = -2.533333333
+  w1.c.a6-a5.g2.t_hi = 6.398962404
+  w1.c.a6-a5.g2.t_lo = -4.798962404
+  w1.c.a6-a5.m4.d = 1.166666667
+  w1.c.a6-a5.m4.hi = 3.05
+  w1.c.a6-a5.m4.lo = -0.6666666667
+  w1.c.a6-a5.m4.t_hi = 3.775997011
+  w1.c.a6-a5.m4.t_lo = -1.442663677
+  w1.c.a7-base.g1.d = -0.4
+  w1.c.a7-base.g1.hi = 4.4
+  w1.c.a7-base.g1.lo = -5.4
+  w1.c.a7-base.g1.t_hi = 30.09488
+  w1.c.a7-base.g1.t_lo = -30.89488
+  w1.c.a7-base.g2.d = -0.7
+  w1.c.a7-base.g2.hi = 3.2
+  w1.c.a7-base.g2.lo = -4.8
+  w1.c.a7-base.g2.t_hi = 15.81806
+  w1.c.a7-base.g2.t_lo = -17.21806
+  w1.c.a7-base.m4.d = -0.025
+  w1.c.a7-base.m4.hi = 2.4
+  w1.c.a7-base.m4.lo = -2.55
+  w1.c.a7-base.m4.t_hi = 9.822305
+  w1.c.a7-base.m4.t_lo = -9.872305
+  w1.fc.P1 = did not hold
+  w1.fc.P2 = held
+  w1.fc.P3 = did not hold
+  w1.fc.P4 = held
+  w1.fc.P5 = held
+  w1.fc.P6 = held
+  w1.fc.held = 4
+  w1.fc.n = 6
+  w1.fisher.k_actual = 17205749
+  w1.fisher.k_target = 17205750
+  w1.fisher.prompts = 256
+  w1.fisher.threshold = 7.198141336
+  w1.fisher.total_params = 1720574976
+  w1.gate1.a0 = 218
+  w1.gate1.best = 302
+  w1.gate1.best_pts = 16.8
+  w1.gate1.kept = 298
+  w1.gate1.kept_pts = 16
+  w1.gate2.a7 = 232
+  w1.gate2.pts = 2.8
+  w1.mtype.down_proj.dens = 0.7438395705
+  w1.mtype.down_proj.share = 15.23157754
+  w1.mtype.gate_proj.dens = 0.5120833715
+  w1.mtype.gate_proj.share = 10.48591375
+  w1.mtype.input_layernorm.dens = 28.28194754
+  w1.mtype.input_layernorm.share = 0.09425919209
+  w1.mtype.k_norm.dens = 43.13616071
+  w1.mtype.k_norm.share = 0.008985368786
+  w1.mtype.k_proj.dens = 1.772282805
+  w1.mtype.k_proj.share = 6.048495767
+  w1.mtype.model.embed_tokens.dens = 0.6307828497
+  w1.mtype.model.embed_tokens.share = 11.40766961
+  w1.mtype.model.norm.dens = 41.16210938
+  w1.mtype.model.norm.share = 0.004899525153
+  w1.mtype.o_proj.dens = 2.360511678
+  w1.mtype.o_proj.share = 16.11203906
+  w1.mtype.post_attention_layernorm.dens = 48.92752511
+  w1.mtype.post_attention_layernorm.share = 0.1630675886
+  w1.mtype.q_norm.dens = 53.68303571
+  w1.mtype.q_norm.share = 0.01118230889
+  w1.mtype.q_proj.dens = 1.419012036
+  w1.mtype.q_proj.share = 9.685687034
+  w1.mtype.up_proj.dens = 0.8942657993
+  w1.mtype.up_proj.share = 18.3118503
+  w1.mtype.v_proj.dens = 3.643422467
+  w1.mtype.v_proj.share = 12.43437295
+  w1.noise.arm_change = 0.8666666667
+  w1.noise.base_flips = 0
+  w1.noise.d_max = 5
+  w1.noise.d_min = -7
+  w1.noise.flips_max = 35
+  w1.noise.flips_max_pct = 7
+  w1.noise.flips_min = 15
+  w1.noise.flips_min_pct = 3
+  w1.rate_ratio.a5_a1 = 20
+  w1.rate_ratio.a5_a3 = 20
+  w1.rate_ratio.a6_a2 = 2
+  w1.run.a0.dev_s100 = 218
+  w1.run.a0.rate = 5e-07
+  w1.run.a0.updates = 0
+  w1.run.a0.w_max = 1720574976
+  w1.run.a0.w_min = 1720574976
+  w1.run.a0.w_s100 = 1720574976
+  w1.run.a1.dev_s0 = 309
+  w1.run.a1.dev_s1 = 301
+  w1.run.a1.dev_s2 = 293
+  w1.run.a1.rate = 5e-07
+  w1.run.a1.updates = 300
+  w1.run.a1.w_max = 1720574976
+  w1.run.a1.w_min = 1720574976
+  w1.run.a1.w_s0 = 1720574976
+  w1.run.a1.w_s1 = 1720574976
+  w1.run.a1.w_s2 = 1720574976
+  w1.run.a2.dev_s0 = 290
+  w1.run.a2.dev_s1 = 300
+  w1.run.a2.dev_s2 = 299
+  w1.run.a2.rate = 5e-07
+  w1.run.a2.updates = 300
+  w1.run.a2.w_max = 17205749
+  w1.run.a2.w_min = 17205749
+  w1.run.a2.w_s0 = 17205749
+  w1.run.a2.w_s1 = 17205749
+  w1.run.a2.w_s2 = 17205749
+  w1.run.a3.dev_s0 = 221
+  w1.run.a3.dev_s1 = 216
+  w1.run.a3.dev_s2 = 230
+  w1.run.a3.rate = 5e-07
+  w1.run.a3.updates = 300
+  w1.run.a3.w_max = 17211783
+  w1.run.a3.w_min = 17199976
+  w1.run.a3.w_s0 = 17211783
+  w1.run.a3.w_s1 = 17199976
+  w1.run.a3.w_s2 = 17202130
+  w1.run.a4.dev_s0 = 231
+  w1.run.a4.dev_s1 = 235
+  w1.run.a4.dev_s2 = 240
+  w1.run.a4.rate = 5e-07
+  w1.run.a4.updates = 300
+  w1.run.a4.w_max = 17205749
+  w1.run.a4.w_min = 17205749
+  w1.run.a4.w_s0 = 17205749
+  w1.run.a4.w_s1 = 17205749
+  w1.run.a4.w_s2 = 17205749
+  w1.run.a5.dev_s0 = 290
+  w1.run.a5.dev_s1 = 295
+  w1.run.a5.dev_s2 = 306
+  w1.run.a5.rate = 1e-05
+  w1.run.a5.updates = 300
+  w1.run.a5.w_max = 17211783
+  w1.run.a5.w_min = 17199976
+  w1.run.a5.w_s0 = 17211783
+  w1.run.a5.w_s1 = 17199976
+  w1.run.a5.w_s2 = 17202130
+  w1.run.a6.dev_s0 = 309
+  w1.run.a6.dev_s1 = 311
+  w1.run.a6.dev_s2 = 311
+  w1.run.a6.rate = 1e-06
+  w1.run.a6.updates = 300
+  w1.run.a6.w_max = 17205749
+  w1.run.a6.w_min = 17205749
+  w1.run.a6.w_s0 = 17205749
+  w1.run.a6.w_s1 = 17205749
+  w1.run.a6.w_s2 = 17205749
+  w1.run.a7.dev_s0 = 232
+  w1.run.a7.dev_s1 = 217
+  w1.run.a7.rate = 5e-07
+  w1.run.a7.updates = 300
+  w1.run.a7.w_max = 1720574976
+  w1.run.a7.w_min = 1720574976
+  w1.run.a7.w_s0 = 1720574976
+  w1.run.a7.w_s1 = 1720574976
+  w1.share.g1.of_fisher = 88
+  w1.share.g1.of_full = 77.46478873
+  w1.share.g2.of_fisher = 85.51724138
+  w1.share.g2.of_full = 84.3537415
+  w1.share.m4.of_fisher = 112.5148987
+  w1.share.m4.of_full = 96.13034623
+  w1.sweep.fisher.0.0001.ent = 0.06121298211
+  w1.sweep.fisher.0.0001.margin = -0.1887870179
+  w1.sweep.fisher.0.0001.rate = 0.0001
+  w1.sweep.fisher.0.0001.status = rejected: cap and entropy
+  w1.sweep.fisher.0.0001.updates = 35
+  w1.sweep.fisher.1e-05.dev = 284
+  w1.sweep.fisher.1e-05.ent = 0.1868730082
+  w1.sweep.fisher.1e-05.margin = -0.06312699176
+  w1.sweep.fisher.1e-05.rate = 1e-05
+  w1.sweep.fisher.1e-05.status = rejected: entropy
+  w1.sweep.fisher.1e-05.updates = 120
+  w1.sweep.fisher.1e-06.dev = 280
+  w1.sweep.fisher.1e-06.ent = 0.3227996519
+  w1.sweep.fisher.1e-06.margin = 0.07279965194
+  w1.sweep.fisher.1e-06.rate = 1e-06
+  w1.sweep.fisher.1e-06.status = **chosen**
+  w1.sweep.fisher.1e-06.updates = 120
+  w1.sweep.fisher.3e-05.dev = 158
+  w1.sweep.fisher.3e-05.ent = 0.2752437509
+  w1.sweep.fisher.3e-05.margin = 0.02524375091
+  w1.sweep.fisher.3e-05.rate = 3e-05
+  w1.sweep.fisher.3e-05.status = kept, not chosen
+  w1.sweep.fisher.3e-05.updates = 120
+  w1.sweep.fisher.3e-06.dev = 302
+  w1.sweep.fisher.3e-06.ent = 0.2126352188
+  w1.sweep.fisher.3e-06.margin = -0.0373647812
+  w1.sweep.fisher.3e-06.rate = 3e-06
+  w1.sweep.fisher.3e-06.status = rejected: entropy
+  w1.sweep.fisher.3e-06.updates = 120
+  w1.sweep.fisher.5e-07.dev = 265
+  w1.sweep.fisher.5e-07.ent = 0.7839217837
+  w1.sweep.fisher.5e-07.margin = 0.5339217837
+  w1.sweep.fisher.5e-07.rate = 5e-07
+  w1.sweep.fisher.5e-07.status = kept, not chosen
+  w1.sweep.fisher.5e-07.updates = 120
+  w1.sweep.fisher.best_over_chosen = 3
+  w1.sweep.fisher.best_raw = 3e-06
+  w1.sweep.fisher.chosen = 1e-06
+  w1.sweep.full.1.5e-07.dev = 239
+  w1.sweep.full.1.5e-07.ent = 0.9168393039
+  w1.sweep.full.1.5e-07.margin = 0.6668393039
+  w1.sweep.full.1.5e-07.rate = 1.5e-07
+  w1.sweep.full.1.5e-07.status = kept, not chosen
+  w1.sweep.full.1.5e-07.updates = 120
+  w1.sweep.full.1e-06.dev = 302
+  w1.sweep.full.1e-06.ent = 0.1879449355
+  w1.sweep.full.1e-06.margin = -0.06205506449
+  w1.sweep.full.1e-06.rate = 1e-06
+  w1.sweep.full.1e-06.status = rejected: entropy
+  w1.sweep.full.1e-06.updates = 120
+  w1.sweep.full.3e-06.dev = 282
+  w1.sweep.full.3e-06.ent = 0.1960217991
+  w1.sweep.full.3e-06.margin = -0.05397820086
+  w1.sweep.full.3e-06.rate = 3e-06
+  w1.sweep.full.3e-06.status = rejected: entropy
+  w1.sweep.full.3e-06.updates = 120
+  w1.sweep.full.5e-07.dev = 298
+  w1.sweep.full.5e-07.ent = 0.3712126305
+  w1.sweep.full.5e-07.margin = 0.1212126305
+  w1.sweep.full.5e-07.rate = 5e-07
+  w1.sweep.full.5e-07.status = **chosen**
+  w1.sweep.full.5e-07.updates = 120
+  w1.sweep.full.best_over_chosen = 2
+  w1.sweep.full.best_raw = 1e-06
+  w1.sweep.full.chosen = 5e-07
+  w1.sweep.rand.0.0001.dev = 295
+  w1.sweep.rand.0.0001.ent = 0.2471535378
+  w1.sweep.rand.0.0001.margin = -0.002846462165
+  w1.sweep.rand.0.0001.rate = 0.0001
+  w1.sweep.rand.0.0001.status = rejected: entropy
+  w1.sweep.rand.0.0001.updates = 120
+  w1.sweep.rand.1e-05.dev = 290
+  w1.sweep.rand.1e-05.ent = 0.2651121266
+  w1.sweep.rand.1e-05.margin = 0.01511212664
+  w1.sweep.rand.1e-05.rate = 1e-05
+  w1.sweep.rand.1e-05.status = **chosen**
+  w1.sweep.rand.1e-05.updates = 120
+  w1.sweep.rand.3e-05.dev = 309
+  w1.sweep.rand.3e-05.ent = 0.2047734662
+  w1.sweep.rand.3e-05.margin = -0.0452265338
+  w1.sweep.rand.3e-05.rate = 3e-05
+  w1.sweep.rand.3e-05.status = rejected: entropy
+  w1.sweep.rand.3e-05.updates = 120
+  w1.sweep.rand.3e-06.dev = 258
+  w1.sweep.rand.3e-06.ent = 0.8686442541
+  w1.sweep.rand.3e-06.margin = 0.6186442541
+  w1.sweep.rand.3e-06.rate = 3e-06
+  w1.sweep.rand.3e-06.status = kept, not chosen
+  w1.sweep.rand.3e-06.updates = 120
+  w1.sweep.rand.best_over_chosen = 3
+  w1.sweep.rand.best_raw = 3e-05
+  w1.sweep.rand.chosen = 1e-05
+  w1.valid.completed = 33
+  w1.valid.failing = 0
+  w1.valid.gap_max = 0.0002073482765
+  w1.valid.hours = 35.17769804
+  w1.valid.main = 20
+  w1.valid.sweep = 13
+  w1.valid.unfinished = 1
+  w1.valid.usd = 77.03915871
+  w1.wilson.g1.a1.hi = 68.41902603
+  w1.wilson.g1.a1.k = 991
+  w1.wilson.g1.a1.lo = 63.63222493
+  w1.wilson.g1.a1.n = 1500
+  w1.wilson.g1.a1.pct = 66.06666667
+  w1.wilson.g1.a2.hi = 67.3072159
+  w1.wilson.g1.a2.k = 974
+  w1.wilson.g1.a2.lo = 62.48315843
+  w1.wilson.g1.a2.n = 1500
+  w1.wilson.g1.a2.pct = 64.93333333
+  w1.wilson.g1.a3.hi = 59.08815376
+  w1.wilson.g1.a3.k = 849
+  w1.wilson.g1.a3.lo = 54.07812776
+  w1.wilson.g1.a3.n = 1500
+  w1.wilson.g1.a3.pct = 56.6
+  w1.wilson.g1.a4.hi = 61.33113745
+  w1.wilson.g1.a4.k = 883
+  w1.wilson.g1.a4.lo = 56.35689731
+  w1.wilson.g1.a4.n = 1500
+  w1.wilson.g1.a4.pct = 58.86666667
+  w1.wilson.g1.a5.hi = 66.32496886
+  w1.wilson.g1.a5.k = 959
+  w1.wilson.g1.a5.lo = 61.47051434
+  w1.wilson.g1.a5.n = 1500
+  w1.wilson.g1.a5.pct = 63.93333333
+  w1.wilson.g1.a6.hi = 67.11085854
+  w1.wilson.g1.a6.k = 971
+  w1.wilson.g1.a6.lo = 62.28053756
+  w1.wilson.g1.a6.n = 1500
+  w1.wilson.g1.a6.pct = 64.73333333
+  w1.wilson.g1.a7.hi = 54.08859693
+  w1.wilson.g1.a7.k = 510
+  w1.wilson.g1.a7.lo = 47.90374956
+  w1.wilson.g1.a7.n = 1000
+  w1.wilson.g1.a7.pct = 51
+  w1.wilson.g1.base.hi = 55.75350072
+  w1.wilson.g1.base.k = 257
+  w1.wilson.g1.base.lo = 47.02515112
+  w1.wilson.g1.base.n = 500
+  w1.wilson.g1.base.pct = 51.4
+  w1.wilson.g2.a1.hi = 67.89600896
+  w1.wilson.g2.a1.k = 983
+  w1.wilson.g2.a1.lo = 63.09130006
+  w1.wilson.g2.a1.n = 1500
+  w1.wilson.g2.a1.pct = 65.53333333
+  w1.wilson.g2.a2.hi = 67.76520239
+  w1.wilson.g2.a2.k = 981
+  w1.wilson.g2.a2.lo = 62.95612115
+  w1.wilson.g2.a2.n = 1500
+  w1.wilson.g2.a2.pct = 65.4
+  w1.wilson.g2.a3.hi = 58.229131
+  w1.wilson.g2.a3.k = 836
+  w1.wilson.g2.a3.lo = 53.20824486
+  w1.wilson.g2.a3.n = 1500
+  w1.wilson.g2.a3.pct = 55.73333333
+  w1.wilson.g2.a4.hi = 61.33113745
+  w1.wilson.g2.a4.k = 883
+  w1.wilson.g2.a4.lo = 56.35689731
+  w1.wilson.g2.a4.n = 1500
+  w1.wilson.g2.a4.pct = 58.86666667
+  w1.wilson.g2.a5.hi = 66.39048763
+  w1.wilson.g2.a5.k = 960
+  w1.wilson.g2.a5.lo = 61.53798831
+  w1.wilson.g2.a5.n = 1500
+  w1.wilson.g2.a5.pct = 64
+  w1.wilson.g2.a6.hi = 67.17631614
+  w1.wilson.g2.a6.k = 972
+  w1.wilson.g2.a6.lo = 62.34807271
+  w1.wilson.g2.a6.n = 1500
+  w1.wilson.g2.a6.pct = 64.8
+  w1.wilson.g2.a7.hi = 53.79005928
+  w1.wilson.g2.a7.k = 507
+  w1.wilson.g2.a7.lo = 47.60458325
+  w1.wilson.g2.a7.n = 1000
+  w1.wilson.g2.a7.pct = 50.7
+  w1.wilson.g2.base.hi = 55.75350072
+  w1.wilson.g2.base.k = 257
+  w1.wilson.g2.base.lo = 47.02515112
+  w1.wilson.g2.base.n = 500
+  w1.wilson.g2.base.pct = 51.4
+  w2.a3.P2 = 1
+  w2.a3.P3 = 0
+  w2.a3.P9 = 3
+  w2.a3.need = 3
+  w2.a3.new = 4
+  w2.align.masks = 6
+  w2.align.ratio_max = 0.02399590252
+  w2.align.sign_flips = 6
+  w2.audit.adam_diff = 0.0007450580597
+  w2.audit.adam_outside = 0
+  w2.audit.engine_equal = equal
+  w2.audit.frozen_max = 0
+  w2.audit.frozen_runs = 4
+  w2.audit.kl_rel = 3.146073606e-08
+  w2.audit.repeat = 0
+  w2.audit.tensors = 31
+  w2.batches = 3
+  w2.branches.all = 126
+  w2.branches.main = 108
+  w2.branches.small = 57
+  w2.checks.b0_real.M1.mult = 99.95782243
+  w2.checks.b0_real.M2.mult = 6.460009295
+  w2.checks.b0_real.M2_M1 = 239.4237823
+  w2.checks.b1_real.M1.mult = 99.17663816
+  w2.checks.b1_real.M2.mult = 5.632959432
+  w2.checks.b1_real.M2_M1 = 309.9884542
+  w2.checks.b2_coinflip.M1.mult = 100.4136386
+  w2.checks.b2_coinflip.M2.mult = 6.828102768
+  w2.checks.b2_coinflip.M2_M1 = 216.2645377
+  w2.defB.M1.closer = density
+  w2.defB.M1.p1_err = 99.05879551
+  w2.defB.M1.p3_err = 126.6648164
+  w2.defB.M1.phi_over_p = 1.278683188
+  w2.defB.M2.closer = density
+  w2.defB.M2.p1_err = 2.6434308
+  w2.defB.M2.p3_err = 32.75418348
+  w2.defB.M2.phi_over_p = 86.58341743
+  w2.defB.M3.closer = density
+  w2.defB.M3.p1_err = 48.86712722
+  w2.defB.M3.p3_err = 83.1944706
+  w2.defB.M3.phi_over_p = 1.702462889
+  w2.defB.M4.closer = Fisher mass
+  w2.defB.M4.p1_err = 998.8399366
+  w2.defB.M4.p3_err = 513.1912407
+  w2.defB.M4.phi_over_p = 0.5137872665
+  w2.defB.M5.closer = density
+  w2.defB.M5.p1_err = 4.899180723
+  w2.defB.M5.p3_err = 164.2154177
+  w2.defB.M5.phi_over_p = 804.521009
+  w2.defB.rate.max = 22.65372465
+  w2.defB.rate.med = 11.25454648
+  w2.defB.rate.min = 5.723127072
+  w2.defC.all.const = 257.3177721
+  w2.defC.all.resid_best = 1.987719455
+  w2.defC.all.resid_med = 2.08224901
+  w2.defC.small.const = 182.9827798
+  w2.defC.small.resid_kl = 1.513004127
+  w2.defC.small.resid_rate = 1.230042327
+  w2.defC.small.worst_kl = 137.0929677
+  w2.efloor.ratio = 1559.102202
+  w2.efloor.weights = 84
+  w2.floor.bf16_hi = 0.05823637826
+  w2.floor.bf16_lo = 0.007202100374
+  w2.floor.fp32_hi = 5.566273871e-05
+  w2.floor.fp32_lo = 5.5942569e-09
+  w2.floor.med = 0.0484455211
+  w2.floor.n = 54
+  w2.floor.repeat = 0
+  w2.floor.w_hi = 1000020
+  w2.floor.w_lo = 1
+  w2.gate.c2.bf16 = 549.7741525
+  w2.gate.c2.fp32 = 180.8611291
+  w2.gate.c2.n = 66
+  w2.gate.c3.M1.cratio = 1.739148905
+  w2.gate.c3.M1.log2 = 7.783253495
+  w2.gate.c3.M1.p3 = 220.2889768
+  w2.gate.c3.M2.cratio = 1.576963245
+  w2.gate.c3.M2.log2 = 5.690756314
+  w2.gate.c3.M2.p3 = 51.65214346
+  w2.gate.c3abs.M0.P3 = 18917.54119
+  w2.gate.c3abs.M0.P4 = 102242.0554
+  w2.gate.c3abs.M1.P3 = 76.68313955
+  w2.gate.c3abs.M1.P4 = 454.4717265
+  w2.gate.c3abs.M2.P3 = 437.3613123
+  w2.gate.c3abs.M2.P4 = 1924.872175
+  w2.gate.c4.all_bad = 403
+  w2.gate.c4.all_tot = 5778
+  w2.gate.c4.spearman = 0.9509576412
+  w2.gate.c4.within_bad = 0
+  w2.gate.c4.within_tot = 270
+  w2.gate.post.c_max = 4.872151585
+  w2.gate.post.c_min = 1.454622231
+  w2.gate.post.p3_max = 225.8261191
+  w2.gate.post.p3_min = 19.72607097
+  w2.h1.all.kl = 257.2501628
+  w2.h1.all.max = 26636.64264
+  w2.h1.all.min = 32.46992616
+  w2.h1.all.n = 108
+  w2.h1.all.rate = 16.03902001
+  w2.h1.all.under_pct = 100
+  w2.h1.boot.hi = 297.1855765
+  w2.h1.boot.lo = 238.396522
+  w2.h1.boot.n = 27
+  w2.h1.small.kl = 182.9827798
+  w2.h1.small.max = 25085.65232
+  w2.h1.small.min = 34.37500447
+  w2.h1.small.n = 57
+  w2.h1.small.rate = 13.52711277
+  w2.h1.small.under_pct = 100
+  w2.h2.boot.hi = 2.750428217
+  w2.h2.boot.lo = 2.339964417
+  w2.h2.boot.p3_better = 27
+  w2.h2.defB.masks = 5
+  w2.h2.defB.p1_closer = 4
+  w2.h2.free.min_p1 = 5.288957136
+  w2.h2.free.min_p3 = 1.603362361
+  w2.h2.free.n = 90
+  w2.h2.free.p1_under = 90
+  w2.h2.free.p1x5 = 101.1921291
+  w2.h2.free.p3_under = 90
+  w2.h2.one.all.n = 54
+  w2.h2.one.all.p1 = 505.9606454
+  w2.h2.one.all.p3 = 297.1855765
+  w2.h2.one.small.n = 30
+  w2.h2.one.small.p1 = 416.4943586
+  w2.h2.one.small.p3 = 244.635857
+  w2.h2.pool.all.n = 90
+  w2.h2.pool.all.p1 = 505.9606454
+  w2.h2.pool.all.p3 = 186.8771248
+  w2.h2.pool.small.n = 48
+  w2.h2.pool.small.p1 = 416.4943586
+  w2.h2.pool.small.p3 = 176.8101288
+  w2.h2.sign.batches = 3
+  w2.h2.sign.p = 0.25
+  w2.h2.sign.wins = 3
+  w2.h2.tenth.all.n = 36
+  w2.h2.tenth.all.p1 = 3434.854053
+  w2.h2.tenth.all.p3 = 124.1555952
+  w2.h2.tenth.small.n = 18
+  w2.h2.tenth.small.p1 = 1544.75668
+  w2.h2.tenth.small.p3 = 75.97808841
+  w2.m6.count = 17205750
+  w2.m6.kl_max = 2.140669051e-11
+  w2.m6.n = 18
+  w2.m6.rate_hi = 0.7849283967
+  w2.m6.rate_lo = 1e-05
+  w2.m6.resp = 64
+  w2.mask.M0.count = 1720574976
+  w2.mask.M0.density = 1
+  w2.mask.M0.density_pct = 100
+  w2.mask.M0.phi = 1
+  w2.mask.M1.count = 17205311
+  w2.mask.M1.density = 0.009999744992
+  w2.mask.M1.density_pct = 0.9999744992
+  w2.mask.M1.phi = 0.0127865058
+  w2.mask.M2.count = 17205750
+  w2.mask.M2.density = 0.01000000014
+  w2.mask.M2.density_pct = 1.000000014
+  w2.mask.M2.phi = 0.8658341864
+  w2.mask.M3.count = 17205750
+  w2.mask.M3.density = 0.01000000014
+  w2.mask.M3.density_pct = 1.000000014
+  w2.mask.M3.phi = 0.01702462913
+  w2.mask.M4.count = 1720859
+  w2.mask.M4.density = 0.001000165075
+  w2.mask.M4.density_pct = 0.1000165075
+  w2.mask.M4.phi = 0.0005138720799
+  w2.mask.M5.count = 1720575
+  w2.mask.M5.density = 0.001000000014
+  w2.mask.M5.density_pct = 0.1000000014
+  w2.mask.M5.phi = 0.8045210202
+  w2.p5.locked.all.err = 2.523169423
+  w2.p5.locked.all.n = 90
+  w2.p5.locked.all.worst = 10.92267925
+  w2.p5.locked.small.err = 2.479928237
+  w2.p5.locked.small.n = 54
+  w2.p5.locked.small.worst = 6.829942504
+  w2.p5.mask.M0.cal_kl = 2.456116302e-06
+  w2.p5.mask.M0.err = 1.376833654
+  w2.p5.mask.M0.moved_pct = 74.62389968
+  w2.p5.mask.M0.rate = 3.140018638e-09
+  w2.p5.mask.M1.cal_kl = 4.483393533e-08
+  w2.p5.mask.M1.err = 2.54296635
+  w2.p5.mask.M1.moved_pct = 84.08585582
+  w2.p5.mask.M1.rate = 2.776874713e-08
+  w2.p5.mask.M2.cal_kl = 1.089226348e-07
+  w2.p5.mask.M2.err = 1.620703219
+  w2.p5.mask.M2.moved_pct = 95.39098267
+  w2.p5.mask.M2.rate = 3.374542181e-09
+  w2.p5.mask.M3.cal_kl = 5.355862081e-08
+  w2.p5.mask.M3.err = 2.029745302
+  w2.p5.mask.M3.moved_pct = 88.76322741
+  w2.p5.mask.M3.rate = 2.406541725e-08
+  w2.p5.mask.M4.cal_kl = 2.411729076e-08
+  w2.p5.mask.M4.err = 5.526406709
+  w2.p5.mask.M4.moved_pct = 85.96439336
+  w2.p5.mask.M4.rate = 1.385175224e-07
+  w2.p5.mask.M5.cal_kl = 4.016072302e-08
+  w2.p5.mask.M5.err = 2.94476431
+  w2.p5.mask.M5.moved_pct = 96.06637316
+  w2.p5.mask.M5.rate = 3.500769592e-09
+  w2.p5.posthoc.all.err = 1.058593752
+  w2.p5.posthoc.all.n = 72
+  w2.p5.posthoc.all.worst = 9.896183203
+  w2.p5.posthoc.small.err = 1.043115191
+  w2.p5.posthoc.small.n = 39
+  w2.p5.posthoc.small.worst = 1.160863382
+  w2.p9.M1.density_pct = 0.9999744992
+  w2.p9.M1.obs = 99.5672303
+  w2.p9.M1.obs_b0 = 99.95782243
+  w2.p9.M1.obs_b1 = 99.17663816
+  w2.p9.M1.p3_mult = 8.880671303
+  w2.p9.M1.pred = 99.81032154
+  w2.p9.M1.ratio = 1.002441478
+  w2.p9.M1.verdict = pass
+  w2.p9.M2.density_pct = 1.000000014
+  w2.p9.M2.obs = 6.046484363
+  w2.p9.M2.obs_b0 = 6.460009295
+  w2.p9.M2.obs_b1 = 5.632959432
+  w2.p9.M2.p3_mult = 1.074190915
+  w2.p9.M2.pred = 8.606327036
+  w2.p9.M2.ratio = 1.423360505
+  w2.p9.M2.verdict = pass
+  w2.p9.N1.density_pct = 0.3000000042
+  w2.p9.N1.obs = 10.20508835
+  w2.p9.N1.obs_b0 = 11.34300416
+  w2.p9.N1.obs_b1 = 9.067172533
+  w2.p9.N1.p3_mult = 1.093072639
+  w2.p9.N1.pred = 14.29888521
+  w2.p9.N1.ratio = 1.401152516
+  w2.p9.N1.verdict = pass
+  w2.p9.N2.density_pct = 2.999522236
+  w2.p9.N2.obs = 33.60383623
+  w2.p9.N2.obs_b0 = 33.54748221
+  w2.p9.N2.obs_b1 = 33.66019025
+  w2.p9.N2.p3_mult = 5.586158937
+  w2.p9.N2.pred = 33.32185625
+  w2.p9.N2.ratio = 0.9916086968
+  w2.p9.N2.verdict = pass
+  w2.p9.N3.density_pct = 0.9999997815
+  w2.p9.N3.obs = 14.82079143
+  w2.p9.N3.obs_b0 = 15.30609483
+  w2.p9.N3.obs_b1 = 14.33548804
+  w2.p9.N3.p3_mult = 7.573926095
+  w2.p9.N3.pred = 23.28244193
+  w2.p9.N3.ratio = 1.570931083
+  w2.p9.N3.verdict = **fail**
+  w2.p9.N4.density_pct = 0.9979716804
+  w2.p9.N4.obs = 8.002589552
+  w2.p9.N4.obs_b0 = 8.679862201
+  w2.p9.N4.obs_b1 = 7.325316903
+  w2.p9.N4.p3_mult = 1.084303696
+  w2.p9.N4.pred = 10.99346889
+  w2.p9.N4.ratio = 1.373738941
+  w2.p9.N4.verdict = pass
+  w2.p9.bar = 1.5
+  w2.p9.new = 4
+  w2.p9.passed = 3
+  w2.pair.M1.c_ratio = 9.967064649e-05
+  w2.pair.M1.mult = 100.1650847
+  w2.pair.M1.mult_b0 = 100.234698
+  w2.pair.M1.mult_b1 = 100.1650847
+  w2.pair.M1.mult_b2 = 99.14481451
+  w2.pair.M1.mult_hi = 100.234698
+  w2.pair.M1.mult_lo = 99.14481451
+  w2.pair.M2.c_ratio = 0.03156768913
+  w2.pair.M2.mult = 5.628317707
+  w2.pair.M2.mult_b0 = 6.196058947
+  w2.pair.M2.mult_b1 = 5.628317707
+  w2.pair.M2.mult_b2 = 5.508044936
+  w2.pair.M2.mult_hi = 6.196058947
+  w2.pair.M2.mult_lo = 5.508044936
+  w2.pair.M2_M1.hi = 324.0000369
+  w2.pair.M2_M1.lo = 261.7008244
+  w2.pair.M2_M1.med = 316.7200198
+  w2.pair.M2_M1.rate = 17.79662945
+  w2.pair.M3.c_ratio = 0.000218049211
+  w2.pair.M3.mult = 67.72090297
+  w2.pair.M3.mult_b0 = 70.42192916
+  w2.pair.M3.mult_b1 = 67.72090297
+  w2.pair.M3.mult_b2 = 65.49807615
+  w2.pair.M3.mult_hi = 70.42192916
+  w2.pair.M3.mult_lo = 65.49807615
+  w2.pair.M3_M1.hi = 2.291305099
+  w2.pair.M3_M1.lo = 2.025910878
+  w2.pair.M3_M1.med = 2.187697368
+  w2.pair.M3_M1.rate = 1.479086667
+  w2.pair.M4.c_ratio = 1.015245441e-06
+  w2.pair.M4.mult = 992.4633455
+  w2.pair.M4.mult_b0 = 1006.726784
+  w2.pair.M4.mult_b1 = 989.9559846
+  w2.pair.M4.mult_b2 = 992.4633455
+  w2.pair.M4.mult_hi = 1006.726784
+  w2.pair.M4.mult_lo = 989.9559846
+  w2.pair.M5.c_ratio = 0.005936212242
+  w2.pair.M5.mult = 12.97912126
+  w2.pair.M5.mult_b0 = 15.04627539
+  w2.pair.M5.mult_b1 = 12.97912126
+  w2.pair.M5.mult_b2 = 12.63396608
+  w2.pair.M5.mult_hi = 15.04627539
+  w2.pair.M5.mult_lo = 12.63396608
+  w2.pair.M5_M4.hi = 6170.914637
+  w2.pair.M5_M4.lo = 4476.774651
+  w2.pair.M5_M4.med = 5817.564286
+  w2.pair.M5_M4.rate = 76.27295908
+  w2.pairs1.correct = 6
+  w2.pairs1.err_max = 32.93197469
+  w2.pairs1.err_min = 1.70636472
+  w2.pairs1.pairs = 6
+  w2.pairs1.worse = 2
+  w2.pairsB.correct = 4
+  w2.pairsB.err_max = 3.867133996
+  w2.pairsB.err_min = 1.522514844
+  w2.pairsB.pairs = 4
+  w2.pool.M0.A = 22395.71392
+  w2.pool.M0.B_kl = 1
+  w2.pool.M0.B_rate = 1
+  w2.pool.M0.c_ratio = 1
+  w2.pool.M0.mult = 1
+  w2.pool.M0.rule_mult = 1
+  w2.pool.M1.A = 176.8108505
+  w2.pool.M1.B_kl = 126.6648164
+  w2.pool.M1.B_rate = 11.25454648
+  w2.pool.M1.c_ratio = 0.000100947573
+  w2.pool.M1.mult = 99.52955423
+  w2.pool.M1.rule_mult = 8.843497552
+  w2.pool.M2.A = 683.7512508
+  w2.pool.M2.B_kl = 32.75418348
+  w2.pool.M2.B_rate = 5.723127072
+  w2.pool.M2.c_ratio = 0.02643430837
+  w2.pool.M2.mult = 6.150579325
+  w2.pool.M2.rule_mult = 1.074688583
+  w2.pool.M2_M1 = 261.8617524
+  w2.pool.M3.A = 269.1971445
+  w2.pool.M3.B_kl = 83.1944706
+  w2.pool.M3.B_rate = 9.121100295
+  w2.pool.M3.c_ratio = 0.0002046365462
+  w2.pool.M3.mult = 69.90502596
+  w2.pool.M3.rule_mult = 7.66410013
+  w2.pool.M4.A = 43.64009389
+  w2.pool.M4.B_kl = 513.1912407
+  w2.pool.M4.B_rate = 22.65372465
+  w2.pool.M4.c_ratio = 1.001326677e-06
+  w2.pool.M4.mult = 999.3373206
+  w2.pool.M4.rule_mult = 44.1135988
+  w2.pool.M5.A = 136.3800929
+  w2.pool.M5.B_kl = 164.2154177
+  w2.pool.M5.B_rate = 12.81465636
+  w2.pool.M5.c_ratio = 0.004899180792
+  w2.pool.M5.mult = 14.28690862
+  w2.pool.M5.rule_mult = 1.114888157
+  w2.pred.all.P1.abs = 1.55310907e+10
+  w2.pred.all.P1.best = 11.73318154
+  w2.pred.all.P1.fit = 15.58967703
+  w2.pred.all.P1.worst = 234.9596084
+  w2.pred.all.P1.worst_mask = M5
+  w2.pred.all.P2.abs = 4.421301598e+11
+  w2.pred.all.P2.best = 1.810451891
+  w2.pred.all.P2.fit = 2.458860901
+  w2.pred.all.P2.worst = 8253.630424
+  w2.pred.all.P2.worst_mask = M5
+  w2.pred.all.P3.abs = 257.2501628
+  w2.pred.all.P3.best = 1.987719455
+  w2.pred.all.P3.fit = 2.08224901
+  w2.pred.all.P3.worst = 103.5437348
+  w2.pred.all.P3.worst_mask = M0
+  w2.pred.all.P4.abs = 265.6256634
+  w2.pred.all.P4.best = 2.021893129
+  w2.pred.all.P4.fit = 2.131340853
+  w2.pred.all.P4.worst = 102.6651779
+  w2.pred.all.P4.worst_mask = M0
+  w2.pred.all.P6.abs = 76.06010454
+  w2.pred.all.P6.best = 20.61220029
+  w2.pred.all.P6.fit = 30.91512187
+  w2.pred.all.P6.worst = 3456.461716
+  w2.pred.all.P6.worst_mask = M4
+  w2.pred.all.P7.abs = 12.68966459
+  w2.pred.all.P7.best = 11.40507359
+  w2.pred.all.P7.fit = 15.42824756
+  w2.pred.all.P7.worst = 164.6322674
+  w2.pred.all.P7.worst_mask = M5
+  w2.pred.all.P9.abs = 12396.55428
+  w2.pred.all.P9.best = 1.347528503
+  w2.pred.all.P9.fit = 1.558270869
+  w2.pred.all.P9.worst = 10.68062458
+  w2.pred.all.P9.worst_mask = M0
+  w2.pred.small.P1.abs = 4780392274
+  w2.pred.small.P1.best = 4.787385172
+  w2.pred.small.P1.fit = 21.02127117
+  w2.pred.small.P1.worst = 299.2370452
+  w2.pred.small.P1.worst_mask = M5
+  w2.pred.small.P2.abs = 2.491061651e+11
+  w2.pred.small.P2.best = 1.184765125
+  w2.pred.small.P2.fit = 1.402429818
+  w2.pred.small.P2.worst = 5742.412831
+  w2.pred.small.P2.worst_mask = M5
+  w2.pred.small.P3.abs = 182.9827798
+  w2.pred.small.P3.best = 1.482996763
+  w2.pred.small.P3.fit = 1.513004127
+  w2.pred.small.P3.worst = 137.0929677
+  w2.pred.small.P3.worst_mask = M0
+  w2.pred.small.P4.abs = 186.3385125
+  w2.pred.small.P4.best = 1.490606319
+  w2.pred.small.P4.fit = 1.511165747
+  w2.pred.small.P4.worst = 128.4716265
+  w2.pred.small.P4.worst_mask = M0
+  w2.pred.small.P6.abs = 74.82529711
+  w2.pred.small.P6.best = 4.077382291
+  w2.pred.small.P6.fit = 8.661229965
+  w2.pred.small.P6.worst = 717.9456033
+  w2.pred.small.P6.worst_mask = M0
+  w2.pred.small.P7.abs = 5.155929104
+  w2.pred.small.P7.best = 4.549395486
+  w2.pred.small.P7.fit = 19.22142092
+  w2.pred.small.P7.worst = 233.4234085
+  w2.pred.small.P7.worst_mask = M5
+  w2.pred.small.P9.abs = 13350.03674
+  w2.pred.small.P9.best = 1.108491978
+  w2.pred.small.P9.fit = 1.115709432
+  w2.pred.small.P9.worst = 3.170872284
+  w2.pred.small.P9.worst_mask = M5
+  w2.repeat.base_a_vs_base_b.flips = 26
+  w2.repeat.base_a_vs_base_b.n = 500
+  w2.repeat.base_a_vs_base_b.same = 278
+  w2.repeat.base_a_vs_base_c.flips = 30
+  w2.repeat.base_a_vs_base_c.n = 500
+  w2.repeat.base_a_vs_base_c.same = 287
+  w2.repeat.base_a_vs_seq_a.flips = 4
+  w2.repeat.base_a_vs_seq_a.n = 60
+  w2.repeat.base_a_vs_seq_a.same = 31
+  w2.repeat.trained_a_vs_seq_a.flips = 6
+  w2.repeat.trained_a_vs_seq_a.n = 60
+  w2.repeat.trained_a_vs_seq_a.same = 26
+  w2.repeat.trained_a_vs_trained_b.flips = 30
+  w2.repeat.trained_a_vs_trained_b.n = 500
+  w2.repeat.trained_a_vs_trained_b.same = 219
+  w2.repeat.trained_seq_a_vs_trained_seq_b.flips = 0
+  w2.repeat.trained_seq_a_vs_trained_seq_b.n = 60
+  w2.repeat.trained_seq_a_vs_trained_seq_b.same = 60
+  w2.slope.max = 2.005840735
+  w2.slope.min = 1.974405662
+  w2.slope.n = 18
+  w2.stageA.corr = 0.9759974442
+  w2.stageA.half = 800
+  w2.stageA.overlap.M2 = 88.35667146
+  w2.stageA.overlap.M5 = 88.80031385
+  (1015 named values)
+
+==== raw files read (sha256, first 16)
+  cb14273761fdde17 prereg/ADDENDUM_3_checks_before_data.md
+  bade01f9cb7de699 w1/runs/a0_dev/result.json
+  f7b593105b2f93eb w1/runs/a1_s0/log.jsonl
+  d4f8dcfda09463d8 w1/runs/a1_s0/result.json
+  b195fc492f21ff59 w1/runs/a1_s1/log.jsonl
+  1b0b54017b03c5c7 w1/runs/a1_s1/result.json
+  4ccc56627f7ad287 w1/runs/a1_s2/log.jsonl
+  4dabba8b300eb9e7 w1/runs/a1_s2/result.json
+  18cf718d1a0d8df7 w1/runs/a2_s0/log.jsonl
+  b9cae77c7a5bd2dd w1/runs/a2_s0/result.json
+  52bb74034130f079 w1/runs/a2_s1/log.jsonl
+  1f2e55f7ffd7629a w1/runs/a2_s1/result.json
+  0be77336562b7c3d w1/runs/a2_s2/log.jsonl
+  9eddebfcdb31bd6c w1/runs/a2_s2/result.json
+  c0b4934e90b07788 w1/runs/a3_s0/log.jsonl
+  7ca873ed6e00e71c w1/runs/a3_s0/result.json
+  2362729350b7a94f w1/runs/a3_s1/log.jsonl
+  49a4b1192c58472b w1/runs/a3_s1/result.json
+  d8da00a065d8037a w1/runs/a3_s2/log.jsonl
+  af169f2dad6f9f25 w1/runs/a3_s2/result.json
+  d98abf6ab966c485 w1/runs/a4_s0/log.jsonl
+  8f2349c205118bea w1/runs/a4_s0/result.json
+  d5a5b49115efd01b w1/runs/a4_s1/log.jsonl
+  dd5f2a1383bcb603 w1/runs/a4_s1/result.json
+  587b97551b5431d2 w1/runs/a4_s2/log.jsonl
+  cbec3ac9630adeeb w1/runs/a4_s2/result.json
+  7b8a2ec9975ac777 w1/runs/a5_s0/log.jsonl
+  8664757055b4e693 w1/runs/a5_s0/result.json
+  5d68379ed757b32c w1/runs/a5_s1/log.jsonl
+  5085c6bbfea48444 w1/runs/a5_s1/result.json
+  ba225c45ed92b782 w1/runs/a5_s2/log.jsonl
+  3075ab9696396f0b w1/runs/a5_s2/result.json
+  740b5bb5f90d3014 w1/runs/a6_s0/log.jsonl
+  776becf9c255a7c5 w1/runs/a6_s0/result.json
+  299617fb0f824ae6 w1/runs/a6_s1/log.jsonl
+  9fd71a67f0e5aefd w1/runs/a6_s1/result.json
+  d41a0d4077cae2fe w1/runs/a6_s2/log.jsonl
+  915e1d8db92c334e w1/runs/a6_s2/result.json
+  d20deadb2a0bd38e w1/runs/a7_s0/log.jsonl
+  bf037a8b963b483b w1/runs/a7_s0/result.json
+  16ecbbec167c7905 w1/runs/a7_s1/log.jsonl
+  2ea7a0568f2de307 w1/runs/a7_s1/result.json
+  c5cc7d1ab5b55267 w1/runs/fisher/fisher_report.json
+  1e3137883cbdec1e w1/runs/rescore/test_results.json
+  ee0c613fea846a0e w1/runs/sw_fisher_1e-4/log.jsonl
+  b4bdb67b272f272a w1/runs/sw_fisher_1e-5/log.jsonl
+  6f94cba47f2f00d1 w1/runs/sw_fisher_1e-5/result.json
+  fe14a80aac4ad585 w1/runs/sw_fisher_1e-6/log.jsonl
+  4f8a88b7410a8e32 w1/runs/sw_fisher_1e-6/result.json
+  206e1d31e65f4ce0 w1/runs/sw_fisher_3e-5/log.jsonl
+  edfe168cbb926c5c w1/runs/sw_fisher_3e-5/result.json
+  babe832956a4fcf9 w1/runs/sw_fisher_3e-6/log.jsonl
+  7c5dd272e7eba6e2 w1/runs/sw_fisher_3e-6/result.json
+  239343ae3b38ad30 w1/runs/sw_fisher_5e-7/log.jsonl
+  2564e0410ddb1223 w1/runs/sw_fisher_5e-7/result.json
+  0ef6330f54d7d4e0 w1/runs/sw_full_1.5e-7/log.jsonl
+  5873a8b9faf3f15a w1/runs/sw_full_1.5e-7/result.json
+  fd34f97a228dcb8c w1/runs/sw_full_1e-6/log.jsonl
+  8a06c72fa4b00572 w1/runs/sw_full_1e-6/result.json
+  aa194cd9d51645a2 w1/runs/sw_full_3e-6/log.jsonl
+  b8d013e517134ef6 w1/runs/sw_full_3e-6/result.json
+  a2046bb9fbd4257c w1/runs/sw_full_5e-7/log.jsonl
+  1ff9fbf9cabdf1f7 w1/runs/sw_full_5e-7/result.json
+  2fec080b69f33051 w1/runs/sw_rand_1e-4/log.jsonl
+  92e19f639d331063 w1/runs/sw_rand_1e-4/result.json
+  ac3ad7d3b3495c84 w1/runs/sw_rand_1e-5/log.jsonl
+  64cc07feee03dae6 w1/runs/sw_rand_1e-5/result.json
+  94f486c8f0b4eec4 w1/runs/sw_rand_3e-5/log.jsonl
+  0c37027adf294096 w1/runs/sw_rand_3e-5/result.json
+  323064bfe89391e5 w1/runs/sw_rand_3e-6/log.jsonl
+  6d08aae7666e0e52 w1/runs/sw_rand_3e-6/result.json
+  e87f9095692cd143 w1/runs/test/test_results.json
+  f1bfa19edabb730b w2/checks/checks_branches.jsonl
+  79cddcafef172713 w2/checks/checks_engine_floor.json
+  1e3b16cdcb17ca76 w2/checks/checks_predictions.json
+  cc61bfc8313ca37e w2/full/floor_report.json
+  9d20238401c77df5 w2/full/gate_summary.json
+  8dbd4a7c5dc9d75a w2/full/noise_report.json
+  e9e2fdbc8c369485 w2/full/stageA_report.json
+  37edada9255c23ca w2/full/stageB_branches.jsonl
+  d1108b43f50ca628 w2/full/stageB_meta.json
+  1986e45f8f79fb6d w2/full/stageB_traj.jsonl
+  76971b5bd3978d61 w2/w2_checks.py
